@@ -1,6 +1,6 @@
 # Lab 7 change request, metrics and readiness
 
-**Status (28 November 2026): change agreed by Wisit and Natthawat on 28 November 2026 (contract revision 1.4). Implementation status: implemented on branch `feature/52-payment-limit`, pending review (Issue #52). The red and green test evidence below is actual; staging, release, CI, deployment, UAT and the metrics are not yet measured.** The supplied change announcement says Instructor/TA approval is not required for the change request; both students must agree on a substantive, non-trivial change to behavior already implemented in Sprint 1. It overrides only the handout's Instructor/TA-approval wording (Issue #47, PR #48); the other Lab 7 gates still apply: identified baseline, contract/STS revised and reviewed before code, test-first red/green, regression, review, CI, release and deployment evidence.
+**Status (29 November 2026): change agreed by Wisit and Natthawat on 28 November 2026 (contract revision 1.4). Implementation status: released in `825e7fe` (release PR #55) and deployed as Cloud Run revision `pocket-ledger-00006-tmt` on 28 November 2026 (Issue #52). Red, green, regression, review, CI, release, deployment and the post-deployment check below are actual. Readiness: READY.** The supplied change announcement says Instructor/TA approval is not required for the change request; both students must agree on a substantive, non-trivial change to behavior already implemented in Sprint 1. It overrides only the handout's Instructor/TA-approval wording (Issue #47, PR #48); the other Lab 7 gates still apply: identified baseline, contract/STS revised and reviewed before code, test-first red/green, regression, review, CI, release and deployment evidence.
 
 ## Team decision and impact
 
@@ -11,7 +11,7 @@
 | Field | Actual decision / evidence |
 | --- | --- |
 | Change request and purpose | Let an owner cap a single payment on a Loan Taken account to guard against entry mistakes, with an owner-scoped setter, a stored limit, an enforcement rule and a UI editor. Purpose: optional, owner-controlled risk control; off by default |
-| Both students' agreement, rationale and decision date | **AGREED 28 November 2026** by Wisit and Natthawat (contract revision 1.4). Natthawat proposed D-08 the same day; Wisit requested changes on PR #53, the contract was revised, and Wisit then agreed. Rationale: optional, owner-controlled risk control that is substantive but off by default. Implementation: implemented on branch `feature/52-payment-limit`, pending review. Instructor/TA approval is not required (announcement; Issue #47) |
+| Both students' agreement, rationale and decision date | **AGREED 28 November 2026** by Wisit and Natthawat (contract revision 1.4). Natthawat proposed D-08 the same day; Wisit requested changes on PR #53, the contract was revised, and Wisit then agreed. Rationale: optional, owner-controlled risk control that is substantive but off by default. Implementation: released in `825e7fe` (release PR #55) and deployed as Cloud Run revision `pocket-ledger-00006-tmt` on 28 November 2026. Instructor/TA approval is not required (announcement; Issue #47) |
 | Existing implemented behavior and accepted version | D-03 / BR-10 / AC-16: every transaction total is between 0.01 and THB 1,000,000,000.00 with at most two decimals; no per-account limit. Accepted Sprint 1 release **`37593da1cb3cd881e6b22845a2b4a929dbf6bc8e`** (release PR #38, deployed as revision `pocket-ledger-00004-hxk`, restarted on 24 November as `pocket-ledger-00005-n78` with the same image). The PD1 release `265c995` has identical application code; later commits on `sprint-1-staging` are documentation only (verified: no difference under `apps/`, `packages/` or `e2e/` between `37593da` and `sprint-1-staging` at `c0a9d1e`) |
 | Requested changed behavior | With a limit set on a Loan Taken account: a `PAYMENT` with that primary account and total above the limit is `422 PAYMENT_LIMIT_EXCEEDED` (nothing written); equal is accepted; null (default) is unchanged; Cash `PAYMENT`, `RECEIVE` and repayments into the loan are unaffected. New `PUT /api/accounts/:id/payment-limit`; `paymentLimit` on the account DTO; nullable column and migration `0005_payment_limit.sql`; "Payment limit" editor on Loan Taken cards. Checked after ownership, allocation and type rules and before the D-04 date bounds and the balance check; applies on create only |
 | Why this is maintenance rather than an unfinished baseline feature | Sprint 1 already implements and has released payments and charges on Loan Taken accounts and their acceptance (AC-17, TEST-17). The change modifies an accepted rule (D-03 maximum, AC-16) and extends accepted account and transaction behavior. It does not complete any F-01 to F-06 requirement and is not the Sprint 2 account-management scope (Issue #46: create, rename) |
@@ -72,42 +72,43 @@ PR #48 (Issue #47) also edited this file. It merged into `sprint-1-staging` on 2
 | Step | Command / file / test or PR | Version | Actual result / evidence |
 | --- | --- | --- | --- |
 | Changed-behavior test before implementation | `bun test apps/server/tests/transactions.api.test.ts -t "TEST-29"`, `bun test apps/server/tests/accounts.api.test.ts -t "TEST-31"`, `bun test apps/server`, `bun run build:web && bun run test:e2e` on the test-only commit (no scaffold; Bun 1.4.5, `postgres:18.4`, local, 28 Nov 2026) | `cf24c9a` (application code identical to `37593da`) | **RED, as intended.** TEST-29: 2 pass (guards d1, h1) / 11 fail, `Expected: 200, Received: 404`. TEST-31: 0 pass / 7 fail (404 from the missing route, `Received: undefined` for the missing DTO field, missing column). Full server suite 133 pass / 18 fail; E2E 13 pass / 1 fail (TEST-30: heading "Payment limit" `Expected: 1, Received: 0`). Types, Biome and web build passed, so this is not an environment failure |
-| Implementation and intended test passing | Same commands, plus a mutation run with only the limit check disabled | `3284bf7` (server, schema, migration `0005_payment_limit`), `e6ee2e7` (UI) on branch `feature/52-payment-limit`, pending review | **GREEN.** TEST-29 13/0, TEST-31 7/0. Mutation: TEST-29 8 pass / 5 fail (cases b, c, g, i, k; `Expected: 422`, `Received: 201`), reverted, not committed |
-| Relevant integration / full regression | `bun test apps/server`; `bun run test:e2e`; `bun run check-types`; `bunx biome check apps packages scripts e2e playwright.config.ts`; `bun run build:web`; clean `db:migrate` and `db:seed` with a seed rerun on a fresh disposable database | `e6ee2e7`, local | **PASS locally.** Server 151 pass / 0 fail / 0 skip, 739 assertions; E2E 14 passed / 0 failed; types and Biome clean; seed rerun inserted 0 and kept a set limit. Local only; CI run PENDING |
-| Teammate-reviewed staging integration | | | PENDING |
-| Reviewed main release / CI / deployment | | | PENDING (CI, release PR, deployment) |
-| Affected independent UAT re-test, where applicable | | | PENDING |
+| Implementation and intended test passing | Same commands, plus a mutation run with only the limit check disabled | `3284bf7` (server, schema, migration `0005_payment_limit`), `e6ee2e7` (UI) on branch `feature/52-payment-limit` | **GREEN.** TEST-29 13/0, TEST-31 7/0. Mutation: TEST-29 8 pass / 5 fail (cases b, c, g, i, k; `Expected: 422`, `Received: 201`), reverted, not committed |
+| Relevant integration / full regression | `bun test apps/server`; `bun run test:e2e`; `bun run check-types`; `bunx biome check apps packages scripts e2e playwright.config.ts`; `bun run build:web`; clean `db:migrate` and `db:seed` with a seed rerun on a fresh disposable database | `e6ee2e7`, local | **PASS locally.** Server 151 pass / 0 fail / 0 skip, 739 assertions; E2E 14 passed / 0 failed; types and Biome clean; seed rerun inserted 0 and kept a set limit. After the review fix on `8a15b39`: server 152 pass / 0 fail / 753 assertions locally, and PR #54 CI `build-test` (server, E2E, types, Biome, web and Docker build) passed |
+| Teammate-reviewed staging integration | PR #54 (`feature/52-payment-limit` → `sprint-1-staging`), linked to Issue #52 in the Development panel | `8a15b39` → merge `efbd5e1` | **PASS.** Wisit requested changes on `dc5d837` (28 Nov, 19:48 +07): a non-object JSON body returned 500. Red test `ebf81a9` (`Expected: 400`, `Received: 500`), fix `8a15b39`. Wisit approved `8a15b39` and merged at 20:41 +07. Staging CI run [46150907961](https://github.com/Palapluem/pocket-ledger/actions/runs/46150907961) on `efbd5e1` passed |
+| Reviewed main release / CI / deployment | Release PR #55 (`sprint-1-staging` → `main`); main CI; Deploy workflow (`production` environment approved by N0TAW00D) | `825e7fed20440c2d6d04619c253a3bd21095d5ec` | **PASS.** Wisit approved `efbd5e1` and merged #55 at 20:50 +07. Main CI [46151584067](https://github.com/Palapluem/pocket-ledger/actions/runs/46151584067) passed. [Deploy 46151584054](https://github.com/Palapluem/pocket-ledger/actions/runs/46151584054): full-SHA image, push digest `sha256:c266b089276df0810744d87ea36277fc4987219f7762318bc5a9e964b2d40872`; migration job execution `pocket-ledger-migrate-shn6t` applied `0005` and the idempotent seed; revision `pocket-ledger-00006-tmt` took 100% traffic at 22:01 +07; read-only smoke passed (`/api/health` commit `825e7fe`, `database: ok`; login page served) |
+| Post-deployment changed and preserved behavior | Post-deployment D-08 check (Bun script kept outside Git; synthetic seeded Users; passwords supplied through environment variables, never printed): owner sets limit `2500.50` on the Loan Taken "Credit card", posts a `2500.51` payment to Dining, reads accounts and history again; another User and an Administrator attempt the same account; anonymous request; then restores the original limit | `pocket-ledger-00006-tmt`, `825e7fe`, 28 Nov 2026 23:20 +07 | **PASS (`RESULT: PASS (26/26 checks)`), author-run by N0TAW00D; the reviewer confirmed the deployment and a read-only health check but did not rerun the write checks.** Health commit equals `825e7fe`. Card started with limit `null`, balance `700.00`, 3 history entries. PUT returned `paymentLimit: "2500.50"`; the payment returned 422 `PAYMENT_LIMIT_EXCEEDED`, `A payment from this account cannot exceed THB 2500.50.`; fresh read: 3 entries, balance `700.00` (nothing written). Preserved isolation: other User PUT 404 `NOT_FOUND`, limit unchanged. Preserved Administrator denial: PUT 403, `GET /api/accounts` 403 with no financial data. Anonymous PUT 401. Limit restored to `null` and confirmed by a fresh read |
+| Affected independent UAT re-test, where applicable | Lab 6 UAT accepted `37593da` with 0 accepted defects; D-08 is a new optional rule outside that UAT scope | n/a | Not applicable: no UAT finding concerned this behavior. Not claimed as independent acceptance of D-08 |
 
 The red test must fail for the intended changed behavior, not a broken environment. Do not weaken unrelated requirements to make the change pass.
 
 ## Five dated metrics
 
-Use the actual repository, test output and workflow history retained since Lab 5. State the date/time and window; leave values blank until measured.
+Snapshot of the PocketLedger repository for 22 to 27 November 2026 (Thailand time), taken 28 November 2026 for the Lab 7 report. D-08 candidate results are in the delivery table above, not in these counts.
 
 | Metric | Window / snapshot time | Source / query / run | Actual value | Scope / interpretation caveat |
 | --- | --- | --- | --- | --- |
-| Completed Issues | | | | |
-| Merged PRs | | | | |
-| Passing automated/regression tests | | | | |
-| UAT defects opened / resolved | | | | |
-| Successful / failed CI runs | | | | |
+| Completed Issues | 22–27 Nov | GitHub Issues closed in the window | 1 (#44, closed 26 Nov 22:11 +07) | Documentation work only |
+| Merged PRs | 22–27 Nov | GitHub merge records by date and base | 7 (6 to staging: #40, #43, #45, #49, #50, #51; 1 to main: #41) | The only main merge carried documentation |
+| Passing automated/regression tests | 21 Nov | `bun test apps/server` in CI run [44885832238](https://github.com/Palapluem/pocket-ledger/actions/runs/44885832238) on `37593da` | 131 pass / 0 fail across 15 files; 13 E2E pass | Skips are not listed in the summary. D-08 release: 152 server / 14 E2E |
+| UAT defects opened / resolved | 27 Nov | Pockit acceptance record and UAT handoff record (PR #51) for `37593da` | 0 accepted / 0 pending | A resolved defect needs an accepted finding and a verified fix |
+| Successful / failed CI runs | 21–27 Nov | CI workflow on pushes to `main`: runs 44885832238 (`37593da`) and 45012016926 (`6380212`) | 2 success / 0 failed / 0 cancelled | Main-push CI only |
 
-**Action-oriented interpretation (maximum 100 words):** fill after measuring. Counts alone are not evidence of engineering quality.
+**Action-oriented interpretation (maximum 100 words):** From 22 to 27 November, seven merged PRs and one main merge carried only documentation, with no accepted UAT defect, so the metrics show record-keeping, not product change. Because the main head and the serving revision diverged in that window, the D-08 release recorded commit, digest, revision and test results together. Release `825e7fe` passed 152 server and 14 E2E tests, and its health check reports the same commit on `pocket-ledger-00006-tmt`. Action: refresh these metrics before grading and update the release register on every deployment.
 
 ## Release readiness
 
 | Area | Required check | Actual status / version / evidence |
 | --- | --- | --- |
-| Behavior and tests | Team-agreed changed behavior and regression remain correct | |
-| Defects / independent re-tests | Accepted findings resolved or clearly disclosed | |
-| Technical debt / required unfinished work | Distinguish a compromise from a missing required feature | |
-| Configuration / data | Safe env, migration compatibility and durable data | |
-| Documents / release | Current contract/setup, reviewed version and identifiable deployment | |
+| Behavior and tests | Team-agreed changed behavior and regression remain correct | **READY.** Contract 1.4; red `cf24c9a`, green `e6ee2e7`/`8a15b39`; 152 server / 14 E2E, 0 skipped; post-deployment check 26/26 on `825e7fe` |
+| Defects / independent re-tests | Accepted findings resolved or clearly disclosed | Review finding on PR #54 (500 on a non-object body) fixed test-first. Limitations: no timing test for a limit change racing a payment (relies on the `FOR UPDATE` row lock); the hard-coded-message mutation for case k was not run separately |
+| Technical debt / required unfinished work | Distinguish a compromise from a missing required feature | Compromises: D-05 Origin/CSRF policy deferred; Loan-Taken-only limit enforced in the application, not by a constraint; time-zone-naive `created_at`. Open decisions: F-07/F-08 limit handling; migration numbering overlap with Issue #46 |
+| Configuration / data | Safe env, migration compatibility and durable data | Additive nullable migration `0005` applied by `pocket-ledger-migrate-shn6t`; no new env var or secret; idempotent seed; existing history unchanged |
+| Documents / release | Current contract/setup, reviewed version and identifiable deployment | `825e7fe` on `pocket-ledger-00006-tmt` recorded in `docs/releases.md` and `docs/labs/lab-05/deployment.md` |
 
 ## Short retrospective
 
 | Question | One or two evidence-based sentences |
 | --- | --- |
-| What helped? | |
-| What hurt? | |
-| What will change next? | |
+| What helped? | Contract-first review caught a weak scope before code: the fixed cap became an owner-set limit, and the red tests then failed for the intended reason on unchanged code |
+| What hurt? | The author's self-review missed that a primitive JSON body crashed the new endpoint; the teammate found it on PR #54 |
+| What will change next? | Each new endpoint's STS gets a malformed-body case, and each release records SHA, digest, revision and post-deployment checks together |
