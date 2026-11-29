@@ -20,6 +20,7 @@ This is the single decision register for PocketLedger. Assignment requirements a
 | D-06 Sprint 1 scope and feature ownership | Wisit + Natthawat | AGREED: F-03/F-04 Wisit, F-05/F-06 Natthawat, with cross-review | Sprint plan and implementation Issues |
 | D-07 Public interfaces and verification | Wisit + Natthawat | Sprint 1 example journey, baseline routes/DTOs and verification approach AGREED; feature-specific changes remain reviewed in their PRs | API/data/UI contract and STS |
 | D-08 Owner-set payment limit on Loan Taken accounts (Lab 7 change; revises D-03/BR-10) | Wisit + Natthawat | AGREED 28 November 2026 by Wisit and Natthawat (contract revision 1.4, an owner-set optional limit on each owned Loan Taken account, null by default, enforced only on new payments). Implementation: released in `825e7fe` (release PR #55) and deployed as Cloud Run revision `pocket-ledger-00006-tmt` on 28 November 2026 (red tests `cf24c9a`, implementation `3284bf7`/`e6ee2e7`; evidence in the STS) | Sprint 1 contract F-03/F-05 (AC-29 to AC-34), System SDS, STS TEST-29/30/31, `apps/server/src/finance.ts`, accounts schema/DTO/UI, one migration |
+| D-09 Sprint 2 account names and transaction correction method | Wisit + Natthawat | PROPOSED 29 November 2026 by Natthawat; Wisit's confirmation is recorded on the setup PR. Account names are unique per owner ignoring letter case; F-07 corrects a transaction by editing it in place with full revalidation | F-03 account management (Issue #46), F-07 correction and their Sprint 2 contracts |
 
 ## D-01 Team identifiers and rotating work
 
@@ -91,6 +92,15 @@ Proposed by Natthawat on 28 November 2026 as the Lab 7 change to behavior alread
 - **Concurrency:** `saveTransaction` already locks the referenced account rows (`FOR UPDATE`) inside one database transaction and reads the limit from the locked primary row; the limit setter locks the same row. A limit update and a payment on the same account are therefore serialized, and a payment sees either the old or the new limit, never a partial state.
 - **Reason:** a personal risk control. An owner can put a ceiling on a single payment on a card or loan to catch entry mistakes (for example an extra zero) without changing the global rules; it is optional and off by default.
 - **Scope boundary (Issue #46):** this change adds only one account field, one endpoint and one editor. Account create, rename, deletion and the other Sprint 2 account-management behavior remain in #46.
+
+## D-09 Sprint 2 account names and transaction correction method
+
+Proposed by Natthawat on 29 November 2026 for the Sprint 2 contracts. **Status: PROPOSED; Wisit's confirmation is recorded on the Sprint 2 setup PR review.** It refines D-04 ("Sprint 2 adds transaction correction by edit with derived balances recalculated") and settles the remaining Issue #46 question.
+
+- **Account names (F-03, Issue #46):** a name is trimmed, nonempty and at most 80 characters. Names are unique per owner **ignoring letter case** (`Bank` and `bank` conflict), enforced in the API and by a database unique index on the owner and the lower-cased name. Renaming keeps the account ID, type, opening state and every transaction link; history shows the current name.
+- **Correction method (F-07):** the owner corrects a saved transaction **in place**. The correction replaces the form-specific fields (date, primary account, total, allocations and memo) of that one transaction and re-runs every D-03, D-04 and D-08 rule inside one database transaction, as if the corrected transaction were being saved, with the original transaction's effects removed first. A rejected correction leaves the original transaction, its allocations and all balances unchanged. A successful correction keeps the transaction ID and records when it was last corrected. The form (`RECEIVE` or `PAYMENT`) cannot change; the owner records a new transaction instead. Deletion is outside Sprint 2.
+- **Not affected:** D-03 amounts, signs and compatibility; D-04 dates; D-05 roles; D-08 limits. Administrator and anonymous financial access remains forbidden.
+- **Reason:** in-place editing matches the D-04 baseline wording and keeps balances derived from one current record per transaction; reversal entries were considered and rejected as more complex for the remaining time.
 
 ## Agreement and revision record
 
