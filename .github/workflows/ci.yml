@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, sprint-1-staging]
+    branches: [main, sprint-1-staging, sprint-2-staging]
   push:
-    branches: [main, sprint-1-staging]
+    branches: [main, sprint-1-staging, sprint-2-staging]
 
 permissions:
   contents: read
