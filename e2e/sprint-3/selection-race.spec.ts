@@ -1,0 +1,174 @@
+import { expect, type Page, type Response, test } from "@playwright/test";
+
+import { E2E_USERS } from "../fixtures";
+
+// Sprint 3 F-08 review fix (PR #66); contract docs/sprints/sprint-3/contract.md.
+// A late response for transaction A must not replace a detail the User has since moved to B,
+// so Correct and Duplicate keep targeting the record on screen.
+
+const CARD = "Credit card (Loan taken / card)";
+const DINING = "Dining (Expense)";
+
+type Row = { id: string; total: string };
+
+const signIn = async (page: Page) => {
+	await page.goto("/login");
+	await page.getByLabel("Email").fill(E2E_USERS.selector.email);
+	await page.getByLabel("Password").fill(E2E_USERS.selector.password);
+	await page.getByRole("button", { name: "Sign in" }).click();
+	await expect(page).toHaveURL(/\/overview$/);
+};
+
+const recordCharge = async (page: Page, total: string) => {
+	await page.goto("/overview");
+	await page
+		.getByRole("link", { name: "Make a payment or record a charge" })
+		.click();
+	await page.getByLabel("Pay from or charge to").selectOption({ label: CARD });
+	await page.getByLabel("Total (THB)").fill(total);
+	await page.getByLabel("Line 1 account").selectOption({ label: DINING });
+	await page.getByLabel("Line 1 amount").fill(total);
+	await page.getByRole("button", { name: "Save" }).click();
+	await expect(page).toHaveURL(/\/overview$/);
+};
+
+/** Opens the history page and returns the saved charges with totals aTotal (A) and bTotal (B). */
+const openHistory = async (page: Page, aTotal: string, bTotal: string) => {
+	const listed = page.waitForResponse(
+		(r) =>
+			new URL(r.url()).pathname === "/api/transactions" &&
+			r.request().method() === "GET",
+	);
+	await page.goto("/transactions");
+	const rows = (await (await listed).json()) as Row[];
+	const a = rows.find((r) => r.total === aTotal);
+	const b = rows.find((r) => r.total === bTotal);
+	if (!a || !b) throw new Error("The fixture charges are not listed.");
+	return { a, b };
+};
+
+const viewButton = (page: Page, total: string) =>
+	page
+		.getByRole("row", { name: new RegExp(`฿${total.replace(".", "\\.")}`) })
+		.getByRole("button");
+
+/** Holds requests with this method and path until the returned release() is called. */
+const hold = async (page: Page, method: string, pathname: string) => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route(
+		(url) => url.pathname === pathname,
+		async (route) => {
+			if (route.request().method() !== method) return route.fallback();
+			await gate;
+			await route.continue();
+		},
+	);
+	return () => release();
+};
+
+/** Waits until the page has read a released response body and rendered at least twice. */
+const settle = async (page: Page, response: Response) => {
+	await response.finished();
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+			),
+	);
+};
+
+test.describe("TEST-F08-15 / AC-F08-15 delayed responses keep the current selection", () => {
+	test.beforeEach(async ({ page }) => {
+		await signIn(page);
+	});
+
+	test("a late favourite response for A does not replace B; Correct and Duplicate target B", async ({
+		page,
+	}) => {
+		await recordCharge(page, "250.00");
+		await recordCharge(page, "400.00");
+		const { a, b } = await openHistory(page, "250.00", "400.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		await viewButton(page, "250.00").click();
+		await expect(detail).toContainText("฿250.00");
+
+		const release = await hold(
+			page,
+			"PUT",
+			`/api/transactions/${a.id}/favourite`,
+		);
+		const favourited = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}/favourite`,
+		);
+		await detail.getByRole("button", { name: "Mark as favourite" }).click();
+
+		// While A's favourite request is pending, the User selects B.
+		await viewButton(page, "400.00").click();
+		await expect(detail).toContainText("฿400.00");
+
+		release();
+		expect((await favourited).status()).toBe(200);
+		const toggle = detail.getByRole("button", {
+			name: /Mark as favourite|Remove from favourites/,
+		});
+		await expect(toggle).toBeEnabled();
+
+		await expect(detail).toContainText("฿400.00");
+		await expect(detail).not.toContainText("฿250.00");
+		await expect(toggle).toHaveText("Mark as favourite");
+		await expect(
+			detail.getByRole("link", { name: "Correct this transaction" }),
+		).toHaveAttribute("href", `/transactions/${b.id}/correct`);
+		await expect(
+			detail.getByRole("link", { name: "Duplicate as new transaction" }),
+		).toHaveAttribute("href", `/transactions/${b.id}/duplicate`);
+
+		// A's favourite was still saved.
+		await page.getByRole("link", { name: "Favourites" }).click();
+		const list = page.getByRole("list", { name: "Favourite transactions" });
+		await expect(list.getByRole("listitem")).toHaveCount(1);
+		await expect(list).toContainText("฿250.00");
+
+		// Duplicate from the history detail opens B's values.
+		await page.goto("/transactions");
+		await viewButton(page, "400.00").click();
+		await detail
+			.getByRole("link", { name: "Duplicate as new transaction" })
+			.click();
+		await expect(page).toHaveURL(
+			new RegExp(`/transactions/${b.id}/duplicate$`),
+		);
+		await expect(page.getByLabel("Total (THB)")).toHaveValue("400.00");
+	});
+
+	test("a late detail response for A does not replace B", async ({ page }) => {
+		await recordCharge(page, "260.00");
+		await recordCharge(page, "410.00");
+		const { a, b } = await openHistory(page, "260.00", "410.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		const release = await hold(page, "GET", `/api/transactions/${a.id}`);
+		const loadedA = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === `/api/transactions/${a.id}`,
+		);
+		await viewButton(page, "260.00").click();
+		await viewButton(page, "410.00").click();
+		await expect(detail).toContainText("฿410.00");
+
+		release();
+		const responseA = await loadedA;
+		expect(responseA.status()).toBe(200);
+		await settle(page, responseA);
+
+		await expect(detail).toContainText("฿410.00");
+		await expect(detail).not.toContainText("฿260.00");
+		await expect(
+			detail.getByRole("link", { name: "Correct this transaction" }),
+		).toHaveAttribute("href", `/transactions/${b.id}/correct`);
+	});
+});
