@@ -277,12 +277,39 @@ type F08Receipt = {
 	duplicateId?: string;
 	duplicate?: Tx;
 	accounts?: Account[];
+	/** Bangkok date the duplicate was saved on (it counts in that day's category totals). */
+	date: string;
 };
 
 const write = (file: string, value: unknown) => {
 	const tmp = `${file}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
 	renameSync(tmp, file);
+};
+/**
+ * Creates the receipt with O_EXCL: of two concurrent runs exactly one succeeds, the other gets
+ * EEXIST and writes nothing. Returns false when the receipt already exists.
+ */
+const createExclusive = (file: string, value: unknown) => {
+	try {
+		writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		throw error;
+	}
+};
+/** Best-effort description of an existing receipt (it may still be being written). */
+const describe = (file: string) => {
+	try {
+		const r = JSON.parse(readFileSync(file, "utf8")) as {
+			status?: string;
+			runId?: string;
+		};
+		return `status ${r.status}, run ${r.runId}`;
+	} catch {
+		return "being written by another run";
+	}
 };
 const read = <T>(file: string): T | undefined =>
 	existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : undefined;
@@ -360,14 +387,20 @@ const idsOf = (r: Reply<Tx[]>) =>
 // ---------------------------------------------------------------- record
 
 async function record() {
-	const existing = read<Receipt>(recordFile);
-	if (existing)
-		throw new Stop(
-			`${recordFile} already exists (status ${existing.status}, run ${existing.runId}). No data was written. The synthetic accounts and transactions of that run are named "S2 check ${existing.runId} ..."; inspect them there instead of rerunning. Remove the receipt by hand only after confirming that nothing it names can still commit.`,
-		);
 	const runId = randomBytes(4).toString("hex");
-	const today = bangkokDate(new Date());
-	const yesterday = bangkokDate(new Date(Date.now() - DAY));
+	const realToday = bangkokDate(new Date());
+	// Test-only: S2_LIVE_RECORD_DATE dates the dataset on an earlier day so the next-day F-08
+	// case can be exercised without waiting. Never set it in production.
+	const override = process.env.S2_LIVE_RECORD_DATE;
+	if (override !== undefined)
+		must(
+			/^\d{4}-\d{2}-\d{2}$/.test(override) && override <= realToday,
+			"S2_LIVE_RECORD_DATE must be a YYYY-MM-DD date not after today",
+		);
+	const today = override ?? realToday;
+	const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - DAY)
+		.toISOString()
+		.slice(0, 10);
 	const names = Object.fromEntries(
 		LABELS.map((l) => [l, `S2 check ${runId} ${l}`]),
 	) as Record<Label, string>;
@@ -383,8 +416,12 @@ async function record() {
 		accounts: {},
 		transactions: {},
 	};
-	// Durable before the first write: a rerun is refused from here on.
-	write(recordFile, receipt);
+	// Durable before the first write, created exclusively (O_EXCL): a rerun or a concurrent
+	// run is refused here, before it sends any request that writes.
+	if (!createExclusive(recordFile, receipt))
+		throw new Stop(
+			`${recordFile} already exists (${describe(recordFile)}). No data was written. The synthetic accounts and transactions of that run are named "S2 check <runId> ..."; inspect them there instead of rerunning. Remove the receipt by hand only after confirming that nothing it names can still commit.`,
+		);
 	note(`receipt pending, run ${runId}, date ${today}`);
 	const save = () => write(recordFile, { ...receipt, status: "incomplete" });
 
@@ -920,13 +957,18 @@ async function verify() {
 		...(cats.body.income?.accounts ?? []),
 		...(cats.body.expense?.accounts ?? []),
 	];
-	const wantLines = afterF08
-		? base.categories.map((l) =>
-				l.accountId === r.accounts.salary
-					? { ...l, total: "900.00", lines: 2 }
-					: l,
-			)
-		: base.categories;
+	// The duplicate counts on its own date: with the record date it adds to the original
+	// salary line; on another day it forms a separate line checked below.
+	const dupDate = afterF08 ? (f08.date ?? f08.duplicate?.date) : undefined;
+	const sameDay = dupDate === r.date;
+	const wantLines =
+		afterF08 && sameDay
+			? base.categories.map((l) =>
+					l.accountId === r.accounts.salary
+						? { ...l, total: "900.00", lines: 2 }
+						: l,
+				)
+			: base.categories;
 	check(
 		"S2-LC-V-categories",
 		"category summary lines of the dataset are unchanged",
@@ -936,6 +978,19 @@ async function verify() {
 					canon(lines.find((l) => l.accountId === w.accountId)) === canon(w),
 			),
 	);
+	if (afterF08 && !sameDay) {
+		const dupCats = await A.get<Categories>(
+			`/api/summary/categories?from=${dupDate}&to=${dupDate}`,
+		);
+		const line = dupCats.body.income?.accounts.find(
+			(l) => l.accountId === r.accounts.salary,
+		);
+		check(
+			"S2-LC-V-categories-duplicate",
+			`the duplicate counts on its own date ${dupDate}: salary 400.00 / 1 line`,
+			dupCats.status === 200 && line?.total === "400.00" && line.lines === 1,
+		);
+	}
 	const dash = await A.get<Summary>("/api/summary");
 	check(
 		"S2-LC-V-dashboard",
@@ -965,10 +1020,19 @@ async function f08() {
 		);
 		return "skipped" as const;
 	}
-	const done = read<F08Receipt>(f08File);
-	if (done)
+	// Exclusive creation before any F-08 write: a rerun or a concurrent run is refused.
+	const today = bangkokDate(new Date());
+	const memo = `S2 check ${r.runId} t9 duplicate`;
+	const file: F08Receipt = {
+		status: "pending",
+		runId: r.runId,
+		memo,
+		startedAt: new Date().toISOString(),
+		date: today,
+	};
+	if (!createExclusive(f08File, file))
 		throw new Stop(
-			`${f08File} already exists (status ${done.status}, memo "${done.memo}"). The duplicate was not created again.`,
+			`${f08File} already exists (${describe(f08File)}). The duplicate was not created again.`,
 		);
 	const ids = r.accounts;
 	const wantBefore = (await A.get<Tx>(`/api/transactions/${t1}`)).body;
@@ -1032,8 +1096,6 @@ async function f08() {
 	);
 
 	// Editable duplicate: built from the detail read, saved through the normal POST.
-	const today = bangkokDate(new Date());
-	const memo = `S2 check ${r.runId} t9 duplicate`;
 	const draft = {
 		form: wantBefore.form,
 		primaryAccountId: wantBefore.primaryAccountId,
@@ -1053,13 +1115,6 @@ async function f08() {
 			draft.allocations.length === 1 &&
 			draft.allocations[0]?.accountId === ids.salary,
 	);
-	const file: F08Receipt = {
-		status: "pending",
-		runId: r.runId,
-		memo,
-		startedAt: new Date().toISOString(),
-	};
-	write(f08File, file);
 	const created = await A.call<Tx & Err>("POST", "/api/transactions", draft);
 	check(
 		"S2-LC-F08-10",
@@ -1082,6 +1137,20 @@ async function f08() {
 			withoutFavourite((await A.get<Tx>(`/api/transactions/${t1}`)).body),
 		) === canon(withoutFavourite(wantBefore)) &&
 			canon(await balancesOf(ids)) === canon(EXPECTED.duplicated),
+	);
+	const dupCats = await A.get<Categories>(
+		`/api/summary/categories?from=${today}&to=${today}`,
+	);
+	const salaryLine = dupCats.body.income?.accounts.find(
+		(l) => l.accountId === ids.salary,
+	);
+	check(
+		"S2-LC-F08-12",
+		`category summary on the duplicate date ${today} counts the duplicate (salary ${today === r.date ? "900.00 / 2 lines" : "400.00 / 1 line"})`,
+		dupCats.status === 200 &&
+			(today === r.date
+				? salaryLine?.total === "900.00" && salaryLine.lines === 2
+				: salaryLine?.total === "400.00" && salaryLine.lines === 1),
 	);
 	if (failures === 0) {
 		const duplicate = (await A.get<Tx>(`/api/transactions/${created.body.id}`))
