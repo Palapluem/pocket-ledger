@@ -69,6 +69,37 @@ export type Summary = {
 	accounts: Account[];
 };
 
+/** Sprint 2 F-06 history filter; empty values are omitted from the query. */
+export type HistoryFilter = {
+	from?: string;
+	to?: string;
+	accountId?: string;
+	form?: TransactionForm | "";
+	q?: string;
+};
+
+export type CategoryTotal = {
+	accountId: string;
+	name: string;
+	total: string;
+	lines: number;
+};
+
+export type CategorySummary = {
+	from: string;
+	to: string;
+	income: { total: string; accounts: CategoryTotal[] };
+	expense: { total: string; accounts: CategoryTotal[] };
+};
+
+const queryString = (values: Record<string, string | undefined>) => {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(values))
+		if (value?.trim()) params.set(key, value);
+	const text = params.toString();
+	return text ? `?${text}` : "";
+};
+
 /** The request may or may not have been saved (network failure or timeout). */
 export class UncertainOutcome extends Error {}
 
@@ -167,7 +198,12 @@ export const api = {
 			method: "PUT",
 			body: JSON.stringify({ paymentLimit }),
 		}),
-	transactions: () => request<Transaction[]>("/api/transactions"),
+	transactions: (filter: HistoryFilter = {}) =>
+		request<Transaction[]>(`/api/transactions${queryString(filter)}`),
+	categorySummary: (from: string, to: string) =>
+		request<CategorySummary>(
+			`/api/summary/categories${queryString({ from, to })}`,
+		),
 	getTransaction: (id: string) =>
 		request<Transaction>(`/api/transactions/${id}`),
 	summary: () => request<Summary>("/api/summary"),

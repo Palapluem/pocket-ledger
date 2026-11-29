@@ -37,6 +37,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-corrector-pass",
 	},
+	/** Used only by the Sprint 2 F-06 history filter and summary journey. */
+	reporter: {
+		email: "gia@e2e.test",
+		displayName: "Gia",
+		role: "user" as const,
+		password: "e2e-reporter-pass",
+	},
 	/** Used only by the Sprint 2 F-04/F-05 transaction-flows journey (S2-TEST-14). */
 	flows: {
 		email: "fay@e2e.test",
