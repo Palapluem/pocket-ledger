@@ -5,7 +5,7 @@ import { schema } from "@pocket-ledger/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { jwtVerify, SignJWT } from "jose";
-
+import { accountManagementRoutes } from "./accounts";
 import { TOKEN_TTL_SECONDS } from "./config";
 import { financeRoutes } from "./finance";
 
@@ -270,6 +270,14 @@ export function createApp(config: AppConfig) {
 		})
 		.use(
 			financeRoutes({ db: config.db, identify: identityFrom, failure, json }),
+		)
+		.use(
+			accountManagementRoutes({
+				db: config.db,
+				identify: identityFrom,
+				failure,
+				json,
+			}),
 		)
 		.get("/api/health", async () => {
 			const commit = config.commit || "unknown";

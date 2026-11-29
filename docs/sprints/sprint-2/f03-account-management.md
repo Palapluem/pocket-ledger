@@ -1,12 +1,13 @@
 # Sprint 2 F-03 account management contract
 
-Version 1.0, 29 November 2026. Issue #46. Branch `feature/46-account-management` from `sprint-2-staging`. Author: Natthawat (`N0TAW00D`); reviewer: Wisit (`Palapluem`).
+Version 1.1, 29 November 2026. Issue #46. Branch `feature/46-account-management` from `sprint-2-staging`. Author: Natthawat (`N0TAW00D`); reviewer: Wisit (`Palapluem`).
 
 ## Revision record
 
 | Version | Date | Change | Approval and implementation impact |
 | --- | --- | --- | --- |
 | 1.0 | 29 November 2026 | First Sprint 2 F-03 contract: create accounts of all five types, list/detail, rename; opening state required before transaction use; per-owner case-insensitive unique names (D-09); migration `0006` | Student-approved scope from Issue #46 (26 November 2026) and proposed D-09 (PR #57). Teammate review happens on the implementation PR; this commit precedes every test and code change of the feature. The Sprint 1 contract (`docs/sprints/sprint-1/contract.md`, revision 1.4) and its AC-01 to AC-34 expected results are not changed |
+| 1.1 | 29 November 2026 | Implementation clarifications, no change to AC expected results: (1) the Sprint 1 test "accounts with equal type and name are ordered by ID" (`apps/server/tests/accounts.api.test.ts`) inserted two accounts both named `Bank`, which D-09 now forbids; its tie now uses `Café` in NFC and NFD form, which compare equal for display ordering but are distinct stored names, so the ID tie-break assertion is unchanged; (2) a Loan account's opening editor stays on its card after the first save until the page is reloaded; (3) a Drizzle insert in S2-F03-STS-09 is awaited inside an async function so the red run exercised the database | Recorded on the implementation PR for review |
 
 ## Linked requirements and decisions
 
@@ -107,7 +108,7 @@ Owner only. Administrator `403 FORBIDDEN` and anonymous `401 UNAUTHENTICATED` on
 
 - **Create account** form above the account list: text input labelled "Account name" (`maxlength` 80), select labelled "Account type" with the five types, button "Create account" (disabled while pending). Server validation and duplicate errors show in an alert; success shows the status "Account created." and the list is reloaded from the server.
 - Each account card has a rename form: input labelled "New name for <name>", button "Rename" with accessible name "Rename <name>". Errors appear in an alert inside the card; success shows "Account renamed." and the card shows the server's name.
-- The opening-balance form is shown for every Cash account (Sprint 1 behavior) and for a Loan account whose opening date is not set. A not-initialized balance account shows "Opening state not set: save an opening amount and date before using this account."
+- The opening-balance form is shown for every Cash account (Sprint 1 behavior) and for a Loan account whose opening date was not set when its card first appeared (it stays until the page is reloaded so the save confirmation remains visible). A not-initialized balance account shows "Opening state not set: save an opening amount and date before using this account."
 
 ## Acceptance criteria
 
@@ -153,4 +154,4 @@ U = unit; I = HTTP API with the real isolated PostgreSQL test database; E = Play
 - Transaction and allocation tables, their DTOs and their foreign keys (references are by account ID, so renames need no data change).
 - D-03 compatibility, D-04 date and D-08 payment-limit logic other than the not-initialized precondition.
 - Opening-balance and payment-limit routes, the summary route, authentication, session and administration.
-- Sprint 1 AC-01 to AC-34 and their tests.
+- Sprint 1 AC-01 to AC-34 and their expected results. One Sprint 1 test fixture is adapted (revision 1.1) because its precondition, two equal names for one owner, is now impossible.

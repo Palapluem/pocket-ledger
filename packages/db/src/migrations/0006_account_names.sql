@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "accounts_owner_name_lower_unique" ON "accounts" USING btree ("owner_id",lower("name"));--> statement-breakpoint
+ALTER TABLE "accounts" ADD CONSTRAINT "accounts_name_valid" CHECK (char_length("accounts"."name") BETWEEN 1 AND 80 AND "accounts"."name" = btrim("accounts"."name"));

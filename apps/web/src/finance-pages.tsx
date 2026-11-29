@@ -7,7 +7,13 @@ import {
 	useState,
 } from "react";
 
-import { type Account, ApiError, api, type Transaction } from "./api";
+import {
+	type Account,
+	type AccountType,
+	ApiError,
+	api,
+	type Transaction,
+} from "./api";
 import { bangkokToday } from "./finance";
 
 const accountTypeLabel: Record<Account["type"], string> = {
@@ -195,6 +201,203 @@ function PaymentLimitEditor({
 	);
 }
 
+const ACCOUNT_TYPES: AccountType[] = [
+	"CASH",
+	"LOAN_GIVEN",
+	"LOAN_TAKEN",
+	"INCOME",
+	"EXPENSE",
+];
+const MAX_ACCOUNT_NAME = 80;
+const isBalanceType = (type: AccountType) =>
+	type === "CASH" || type === "LOAN_GIVEN" || type === "LOAN_TAKEN";
+
+/** Sprint 2 F-03: create an owned account of any of the five types. */
+function CreateAccountForm({ onCreated }: { onCreated: () => void }) {
+	const [name, setName] = useState("");
+	const [type, setType] = useState<AccountType>("CASH");
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string>();
+	const [status, setStatus] = useState<string>();
+
+	const save = async (event: FormEvent) => {
+		event.preventDefault();
+		setError(undefined);
+		setStatus(undefined);
+		if (!name.trim()) {
+			setError(`Enter an account name of 1 to ${MAX_ACCOUNT_NAME} characters.`);
+			return;
+		}
+		setSaving(true);
+		try {
+			await api.createAccount(name, type);
+			setName("");
+			setStatus("Account created.");
+			onCreated();
+		} catch (e) {
+			setError(errorMessage(e, "The account could not be created. Try again."));
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<form className="opening-form" onSubmit={save}>
+			<h2>Create account</h2>
+			<label>
+				Account name
+				<input
+					aria-label="Account name"
+					maxLength={MAX_ACCOUNT_NAME}
+					required
+					value={name}
+					onChange={(event) => setName(event.target.value)}
+				/>
+			</label>
+			<label>
+				Account type
+				<select
+					aria-label="Account type"
+					value={type}
+					onChange={(event) => setType(event.target.value as AccountType)}
+				>
+					{ACCOUNT_TYPES.map((value) => (
+						<option key={value} value={value}>
+							{accountTypeLabel[value]}
+						</option>
+					))}
+				</select>
+			</label>
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+			{status && (
+				<p className="success" role="status">
+					{status}
+				</p>
+			)}
+			<button type="submit" disabled={saving}>
+				{saving ? "Creating…" : "Create account"}
+			</button>
+		</form>
+	);
+}
+
+/** Sprint 2 F-03: rename keeps the account ID, type, opening state and history links. */
+function RenameAccountForm({
+	account,
+	onSaved,
+}: {
+	account: Account;
+	onSaved: (account: Account) => void;
+}) {
+	const [name, setName] = useState(account.name);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string>();
+	const [status, setStatus] = useState<string>();
+
+	const save = async (event: FormEvent) => {
+		event.preventDefault();
+		setError(undefined);
+		setStatus(undefined);
+		setSaving(true);
+		try {
+			const updated = await api.renameAccount(account.id, name);
+			onSaved(updated);
+			setName(updated.name);
+			setStatus("Account renamed.");
+		} catch (e) {
+			setError(errorMessage(e, "The account could not be renamed. Try again."));
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<form className="opening-form" onSubmit={save}>
+			<label>
+				New name
+				<input
+					aria-label={`New name for ${account.name}`}
+					maxLength={MAX_ACCOUNT_NAME}
+					required
+					value={name}
+					onChange={(event) => setName(event.target.value)}
+				/>
+			</label>
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+			{status && (
+				<p className="success" role="status">
+					{status}
+				</p>
+			)}
+			<button
+				type="submit"
+				disabled={saving}
+				aria-label={`Rename ${account.name}`}
+			>
+				{saving ? "Renaming…" : "Rename"}
+			</button>
+		</form>
+	);
+}
+
+function AccountCard({
+	account,
+	onSaved,
+}: {
+	account: Account;
+	onSaved: (account: Account) => void;
+}) {
+	// Cash accounts always offer the opening editor (Sprint 1); a Loan account offers it
+	// while it was not initialized when the card first appeared.
+	const [openingEditable] = useState(
+		account.type === "CASH" ||
+			(isBalanceType(account.type) && account.openingDate === null),
+	);
+	return (
+		<article className="account-card">
+			<div className="row account-heading">
+				<h2>{account.name}</h2>
+				<span className="badge">{accountTypeLabel[account.type]}</span>
+			</div>
+			<dl className="balance-list">
+				<div>
+					<dt>Current balance</dt>
+					<dd>฿{account.balance}</dd>
+				</div>
+				<div>
+					<dt>Opening balance</dt>
+					<dd>฿{account.openingAmount}</dd>
+				</div>
+				<div>
+					<dt>Opening date</dt>
+					<dd>{account.openingDate ?? "Not set"}</dd>
+				</div>
+			</dl>
+			{isBalanceType(account.type) && account.openingDate === null && (
+				<p className="muted">
+					Opening state not set: save an opening amount and date before using
+					this account.
+				</p>
+			)}
+			{openingEditable && (
+				<OpeningBalanceEditor account={account} onSaved={onSaved} />
+			)}
+			{account.type === "LOAN_TAKEN" && (
+				<PaymentLimitEditor account={account} onSaved={onSaved} />
+			)}
+			<RenameAccountForm account={account} onSaved={onSaved} />
+		</article>
+	);
+}
+
 export function AccountsPage() {
 	const [accounts, setAccounts] = useState<Account[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -235,6 +438,7 @@ export function AccountsPage() {
 			<h1>Accounts</h1>
 			<p className="muted">Balances and opening amounts for your accounts.</p>
 			<PageNavigation />
+			<CreateAccountForm onCreated={() => void loadAccounts()} />
 			{loading && <p role="status">Loading accounts…</p>}
 			{error && (
 				<div>
@@ -254,35 +458,11 @@ export function AccountsPage() {
 			{accounts.length > 0 && (
 				<div className="account-grid">
 					{accounts.map((account) => (
-						<article className="account-card" key={account.id}>
-							<div className="row account-heading">
-								<h2>{account.name}</h2>
-								<span className="badge">{accountTypeLabel[account.type]}</span>
-							</div>
-							<dl className="balance-list">
-								<div>
-									<dt>Current balance</dt>
-									<dd>฿{account.balance}</dd>
-								</div>
-								<div>
-									<dt>Opening balance</dt>
-									<dd>฿{account.openingAmount}</dd>
-								</div>
-								<div>
-									<dt>Opening date</dt>
-									<dd>{account.openingDate ?? "Not set"}</dd>
-								</div>
-							</dl>
-							{account.type === "CASH" && (
-								<OpeningBalanceEditor
-									account={account}
-									onSaved={updateAccount}
-								/>
-							)}
-							{account.type === "LOAN_TAKEN" && (
-								<PaymentLimitEditor account={account} onSaved={updateAccount} />
-							)}
-						</article>
+						<AccountCard
+							key={account.id}
+							account={account}
+							onSaved={updateAccount}
+						/>
 					))}
 				</div>
 			)}
