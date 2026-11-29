@@ -16,6 +16,7 @@ import { ApiError, api, type ManagedUser } from "./api";
 import { LoadFailed, Loading, MoneyOverview, PaymentForm } from "./finance";
 import {
 	AccountsPage,
+	FavouritesPage,
 	ReceiveMoneyPage,
 	TransactionHistoryPage,
 } from "./finance-pages";
@@ -385,6 +386,13 @@ function CorrectTransactionPage() {
 	);
 }
 
+const favouritesRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/favourites",
+	beforeLoad: requireFinancialUser,
+	component: FavouritesPage,
+});
+
 /** F-08: start a NEW transaction prefilled from a saved one (saved by the normal POST). */
 const duplicateTransactionRoute = createRoute({
 	getParentRoute: () => rootRoute,
@@ -447,6 +455,7 @@ const router = createRouter({
 		transactionHistoryRoute,
 		correctTransactionRoute,
 		duplicateTransactionRoute,
+		favouritesRoute,
 	]),
 });
 

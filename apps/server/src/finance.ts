@@ -1,6 +1,6 @@
 import type { Database } from "@pocket-ledger/db";
 import { type AccountType, schema } from "@pocket-ledger/db";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
 
 import {
@@ -132,6 +132,7 @@ const transactionDto = (t: TransactionRow & { lines: LineRow[] }) => ({
 	memo: t.memo,
 	createdAt: t.createdAt.toISOString(),
 	correctedAt: t.correctedAt === null ? null : t.correctedAt.toISOString(),
+	favouritedAt: t.favouritedAt === null ? null : t.favouritedAt.toISOString(),
 	allocations: t.lines.map((l) => ({
 		accountId: l.accountId,
 		amount: formatAmount(l.amountSatang),
@@ -501,6 +502,37 @@ export function financeRoutes(deps: {
 		return { identity };
 	};
 
+	/**
+	 * F-08: marks (keeping the first mark time) or unmarks one owned transaction as a
+	 * favourite. Only the flag changes; no financial value or balance is touched.
+	 */
+	const setFavourite = async (
+		request: Request,
+		id: string,
+		favourite: boolean,
+	) => {
+		const guard = await requireUser(request);
+		if (guard.error) return guard.error;
+		const notFound = failure(404, "NOT_FOUND", "Transaction not found.");
+		if (!UUID.test(id)) return notFound;
+		const [row] = await db
+			.update(txns)
+			.set({
+				favouritedAt: favourite
+					? sql`coalesce(${txns.favouritedAt}, now())`
+					: null,
+			})
+			.where(and(eq(txns.id, id), eq(txns.ownerId, guard.identity.id)))
+			.returning();
+		if (!row) return notFound;
+		const rowLines = await db
+			.select()
+			.from(lines)
+			.where(eq(lines.transactionId, row.id))
+			.orderBy(asc(lines.position));
+		return json(200, transactionDto({ ...row, lines: rowLines }));
+	};
+
 	return new Elysia()
 		.get("/api/accounts", async ({ request }) => {
 			const guard = await requireUser(request);
@@ -804,6 +836,25 @@ export function financeRoutes(deps: {
 					return failure(error.status, error.code, error.message);
 				throw error;
 			}
+		})
+		.put("/api/transactions/:id/favourite", ({ request, params }) =>
+			setFavourite(request, params.id, true),
+		)
+		.delete("/api/transactions/:id/favourite", ({ request, params }) =>
+			setFavourite(request, params.id, false),
+		)
+		.get("/api/favourites", async ({ request }) => {
+			const guard = await requireUser(request);
+			if (guard.error) return guard.error;
+			const ledger = await loadLedger(db, guard.identity.id);
+			const marked = ledger.transactions
+				.filter((t) => t.favouritedAt !== null)
+				.sort(
+					(a, b) =>
+						(b.favouritedAt?.getTime() ?? 0) -
+							(a.favouritedAt?.getTime() ?? 0) || a.id.localeCompare(b.id),
+				);
+			return json(200, marked.map(transactionDto));
 		})
 		.get("/api/summary", async ({ request }) => {
 			const guard = await requireUser(request);

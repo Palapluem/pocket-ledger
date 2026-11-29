@@ -30,6 +30,7 @@ function PageNavigation() {
 			<Link to="/transactions/receive">Receive money</Link>
 			<Link to="/transactions/new">Make a payment or record a charge</Link>
 			<Link to="/transactions">Transaction history</Link>
+			<Link to="/favourites">Favourites</Link>
 		</nav>
 	);
 }
@@ -611,6 +612,21 @@ export function TransactionHistoryPage() {
 	const [loading, setLoading] = useState(true);
 	const [loadingId, setLoadingId] = useState<string>();
 	const [error, setError] = useState<string>();
+	const [favouriteSaving, setFavouriteSaving] = useState(false);
+
+	const toggleFavourite = async (transaction: Transaction) => {
+		setError(undefined);
+		setFavouriteSaving(true);
+		try {
+			setSelected(
+				await api.setFavourite(transaction.id, !transaction.favouritedAt),
+			);
+		} catch (e) {
+			setError(errorMessage(e, "The favourite could not be updated."));
+		} finally {
+			setFavouriteSaving(false);
+		}
+	};
 
 	useEffect(() => {
 		let active = true;
@@ -766,8 +782,117 @@ export function TransactionHistoryPage() {
 						>
 							Duplicate as new transaction
 						</Link>
+						<button
+							type="button"
+							className="secondary"
+							disabled={favouriteSaving}
+							onClick={() => void toggleFavourite(selected)}
+						>
+							{selected.favouritedAt
+								? "Remove from favourites"
+								: "Mark as favourite"}
+						</button>
 					</div>
 				</article>
+			)}
+		</section>
+	);
+}
+
+/** F-08: the owner's favourite transactions; each can start a new editable entry. */
+export function FavouritesPage() {
+	const [accounts, setAccounts] = useState<Account[]>([]);
+	const [favourites, setFavourites] = useState<Transaction[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [savingId, setSavingId] = useState<string>();
+	const [error, setError] = useState<string>();
+
+	useEffect(() => {
+		let active = true;
+		Promise.all([api.accounts(), api.favourites()])
+			.then(
+				([accountRows, favouriteRows]) => {
+					if (!active) return;
+					setAccounts(accountRows);
+					setFavourites(favouriteRows);
+				},
+				(reason: unknown) => {
+					if (active)
+						setError(errorMessage(reason, "Favourites could not be loaded."));
+				},
+			)
+			.finally(() => {
+				if (active) setLoading(false);
+			});
+		return () => {
+			active = false;
+		};
+	}, []);
+
+	const remove = async (id: string) => {
+		setError(undefined);
+		setSavingId(id);
+		try {
+			await api.setFavourite(id, false);
+			setFavourites((current) => current.filter((t) => t.id !== id));
+		} catch (e) {
+			setError(errorMessage(e, "The favourite could not be removed."));
+		} finally {
+			setSavingId(undefined);
+		}
+	};
+
+	const accountName = (id: string) =>
+		accounts.find((account) => account.id === id)?.name ??
+		"Unavailable account";
+
+	return (
+		<section className="card wide financial-page">
+			<h1>Favourites</h1>
+			<p className="muted">
+				Start a new entry from a transaction you repeat often.
+			</p>
+			<PageNavigation />
+			{loading && <p role="status">Loading favourites…</p>}
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+			{!loading && !error && favourites.length === 0 && (
+				<p className="empty-state">No favourites yet.</p>
+			)}
+			{favourites.length > 0 && (
+				<ul className="history" aria-label="Favourite transactions">
+					{favourites.map((t) => (
+						<li key={t.id}>
+							<div className="row spread">
+								<span>
+									{t.date} · {t.form === "RECEIVE" ? "Receive" : "Payment"} ·{" "}
+									{accountName(t.primaryAccountId)}
+								</span>
+								<strong>฿{t.total}</strong>
+							</div>
+							{t.memo && <p className="muted">{t.memo}</p>}
+							<div className="row">
+								<Link
+									to="/transactions/$transactionId/duplicate"
+									params={{ transactionId: t.id }}
+								>
+									Start new entry
+								</Link>
+								<button
+									type="button"
+									className="secondary"
+									disabled={savingId === t.id}
+									onClick={() => void remove(t.id)}
+								>
+									Remove from favourites
+								</button>
+							</div>
+						</li>
+					))}
+				</ul>
 			)}
 		</section>
 	);
