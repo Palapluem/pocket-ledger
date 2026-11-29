@@ -27,9 +27,12 @@ const NAME_MESSAGE = `Enter an account name of 1 to ${MAX_ACCOUNT_NAME} characte
 const DUPLICATE_MESSAGE = "You already have an account with this name.";
 const NAME_INDEX = "accounts_owner_name_lower_unique";
 
-/** Trimmed name with 1 to 80 Unicode code points, or null. */
+/**
+ * Trimmed name with 1 to 80 Unicode code points, or null. U+0000 is rejected because
+ * PostgreSQL text cannot store it (PR #63 review); it would otherwise fail as a 500.
+ */
 export function parseAccountName(value: unknown): string | null {
-	if (typeof value !== "string") return null;
+	if (typeof value !== "string" || value.includes("\u0000")) return null;
 	const name = value.trim();
 	const length = [...name].length;
 	return length >= 1 && length <= MAX_ACCOUNT_NAME ? name : null;
