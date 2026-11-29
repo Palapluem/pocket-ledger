@@ -58,6 +58,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-selector-pass",
 	},
+	/** Used only by the Sprint 2 F-04/F-05 transaction-flows journey (S2-TEST-14). */
+	flows: {
+		email: "fay@e2e.test",
+		displayName: "Fay",
+		role: "user" as const,
+		password: "e2e-flows-pass",
+	},
 	/** Used only by the Lab 5 live-check receipt test (scripts/live-check.ts). */
 	receipt: {
 		email: "rex@e2e.test",
@@ -73,3 +80,10 @@ export const E2E_USERS = {
 		password: "e2e-lost-response-pass",
 	},
 };
+
+/** Extra accounts created for the flows user only (S2-TEST-14); opening 0.00 today. */
+export const E2E_FLOW_ACCOUNTS = [
+	{ key: "wallet", name: "Wallet", type: "CASH" },
+	{ key: "loan-to-sam", name: "Loan to Sam", type: "LOAN_GIVEN" },
+	{ key: "family-loan", name: "Family loan", type: "LOAN_TAKEN" },
+] as const;

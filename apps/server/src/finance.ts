@@ -177,7 +177,7 @@ function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 		}));
 }
 
-type TransactionInput = {
+export type TransactionInput = {
 	form: "PAYMENT" | "RECEIVE";
 	primaryAccountId: string;
 	date: string;
@@ -234,19 +234,22 @@ function parseTransaction(
 type Replacing = { id: string; accountIds: string[] };
 
 /**
- * D-03/D-04/D-08 rules for one transaction version, checked inside the caller's database
- * transaction against locked account rows: ownership, form/type compatibility, exact
- * allocation sum, payment limit, date bounds and no negative balances. POST and the F-07
- * correction share this function. For a correction, `replacing` removes the original
- * version from the ledger first, and its accounts are locked and balance-checked too, so
- * a correction cannot strand an account that depended on the original's effect.
+ * Validates one transaction (D-03/D-04/D-08) inside the caller's database transaction:
+ * ownership, form/type compatibility from the effect matrix, exact allocation sum, the
+ * payment limit, date bounds and no negative balances, against locked account rows.
+ * Throws a Rejection and writes nothing. `excludeTransactionId` leaves one saved
+ * transaction out of the balance derivation so a replacement (F-07 correction) can reuse
+ * these rules. `replacing` (F-07) removes the original version from the ledger and also
+ * locks and balance-checks its accounts, so a correction cannot strand an account that
+ * depended on the original's effect.
  */
-async function enforceTransactionRules(
+export async function validateTransaction(
 	tx: Query,
 	ownerId: string,
 	input: TransactionInput,
-	replacing?: Replacing,
+	options: { excludeTransactionId?: string; replacing?: Replacing } = {},
 ) {
+	const excludedId = options.replacing?.id ?? options.excludeTransactionId;
 	const ruleRejection = (code: string, message: string) =>
 		new Rejection(
 			422,
@@ -264,7 +267,7 @@ async function enforceTransactionRules(
 			and(
 				eq(accounts.ownerId, ownerId),
 				inArray(accounts.id, [
-					...new Set([...referenced, ...(replacing?.accountIds ?? [])]),
+					...new Set([...referenced, ...(options.replacing?.accountIds ?? [])]),
 				]),
 			),
 		)
@@ -299,7 +302,7 @@ async function enforceTransactionRules(
 	if (input.form === "RECEIVE" && primary.type !== "CASH")
 		throw ruleRejection(
 			"INCOMPATIBLE_ACCOUNT",
-			"Salary receipts require a Cash primary account.",
+			"Money can only be received into a Cash account.",
 		);
 	if (primaryEffect(input.form, primary.type) === null)
 		throw ruleRejection(
@@ -308,11 +311,6 @@ async function enforceTransactionRules(
 		);
 	for (const id of lineIds) {
 		const account = byId.get(id) as AccountRow;
-		if (input.form === "RECEIVE" && account.type !== "INCOME")
-			throw ruleRejection(
-				"INCOMPATIBLE_ACCOUNT",
-				"Salary receipts require an Income allocation account.",
-			);
 		if (allocationEffect(input.form, account.type) === null)
 			throw ruleRejection(
 				"INCOMPATIBLE_ACCOUNT",
@@ -358,7 +356,7 @@ async function enforceTransactionRules(
 
 	const ledger = await loadLedger(tx, ownerId);
 	const balances = deriveBalances(ledger.accounts, [
-		...ledger.transactions.filter((t) => t.id !== replacing?.id).map(asLedger),
+		...ledger.transactions.filter((t) => t.id !== excludedId).map(asLedger),
 		{
 			form: input.form,
 			primaryAccountId: input.primaryAccountId,
@@ -375,6 +373,7 @@ async function enforceTransactionRules(
 			"INSUFFICIENT_BALANCE",
 			"This would make an account balance negative.",
 		);
+	return { accounts: byId };
 }
 
 async function insertLines(
@@ -398,14 +397,14 @@ async function insertLines(
 	return saved.sort((a, b) => a.position - b.position);
 }
 
-/** Validates and saves one new transaction atomically (D-03/D-04/D-08). */
+/** Validates (validateTransaction) and saves one transaction atomically. */
 async function saveTransaction(
 	db: Database,
 	ownerId: string,
 	input: TransactionInput,
 ) {
 	return db.transaction(async (tx) => {
-		await enforceTransactionRules(tx, ownerId, input);
+		await validateTransaction(tx, ownerId, input);
 		const [saved] = await tx
 			.insert(txns)
 			.values({
@@ -459,12 +458,14 @@ async function correctTransaction(
 			.select({ accountId: lines.accountId })
 			.from(lines)
 			.where(eq(lines.transactionId, original.id));
-		await enforceTransactionRules(tx, ownerId, input, {
-			id: original.id,
-			accountIds: [
-				original.primaryAccountId,
-				...originalLines.map((l) => l.accountId),
-			],
+		await validateTransaction(tx, ownerId, input, {
+			replacing: {
+				id: original.id,
+				accountIds: [
+					original.primaryAccountId,
+					...originalLines.map((l) => l.accountId),
+				],
+			},
 		});
 
 		const [updated] = await tx

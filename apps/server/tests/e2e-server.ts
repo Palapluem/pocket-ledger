@@ -1,9 +1,13 @@
 // Starts the production server for browser tests on the disposable test database only.
 import { createDb, schema } from "@pocket-ledger/db";
 import { runMigrations } from "@pocket-ledger/db/migrate";
-import { seedStarterAccounts, seedUsers } from "@pocket-ledger/db/seed";
-import { inArray } from "drizzle-orm";
-import { E2E_USERS } from "../../../e2e/fixtures";
+import {
+	bangkokToday,
+	seedStarterAccounts,
+	seedUsers,
+} from "@pocket-ledger/db/seed";
+import { eq, inArray } from "drizzle-orm";
+import { E2E_FLOW_ACCOUNTS, E2E_USERS } from "../../../e2e/fixtures";
 import { createApp } from "../src/app";
 import {
 	assertDisposableTestDatabase,
@@ -40,6 +44,21 @@ await seedUsers(url, Object.values(E2E_USERS));
 await seedStarterAccounts(
 	url,
 	Object.values(E2E_USERS).map((u) => u.email),
+);
+// S2-TEST-14: the flows user also has a second Cash, a Loan Given and a second Loan Taken.
+const [flowsUser] = await db
+	.select({ id: schema.users.id })
+	.from(schema.users)
+	.where(eq(schema.users.email, E2E_USERS.flows.email));
+if (!flowsUser) throw new Error("E2E flows user missing");
+await db.insert(schema.accounts).values(
+	E2E_FLOW_ACCOUNTS.map((a) => ({
+		ownerId: flowsUser.id,
+		key: a.key,
+		name: a.name,
+		type: a.type,
+		openingDate: bangkokToday(),
+	})),
 );
 
 createApp({
