@@ -732,6 +732,18 @@ export function TransactionHistoryPage() {
 							<dt>Memo</dt>
 							<dd>{selected.memo ?? "—"}</dd>
 						</div>
+						{selected.correctedAt && (
+							<div>
+								<dt>Last corrected</dt>
+								<dd>
+									<time dateTime={selected.correctedAt}>
+										{new Date(selected.correctedAt).toLocaleString("en-GB", {
+											timeZone: "Asia/Bangkok",
+										})}
+									</time>
+								</dd>
+							</div>
+						)}
 					</dl>
 					<h3>Allocations</h3>
 					<ul>
@@ -741,6 +753,14 @@ export function TransactionHistoryPage() {
 							</li>
 						))}
 					</ul>
+					<div className="row">
+						<Link
+							to="/transactions/$transactionId/correct"
+							params={{ transactionId: selected.id }}
+						>
+							Correct this transaction
+						</Link>
+					</div>
 				</article>
 			)}
 		</section>

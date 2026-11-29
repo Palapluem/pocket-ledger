@@ -34,11 +34,8 @@ const post = async (body: unknown, cookie = alice) => {
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tx;
 };
-const correct = (
-	id: string,
-	body: unknown,
-	cookie: string | undefined = alice,
-) => f.send("PUT", `/api/transactions/${id}`, { body, cookie });
+const correct = (id: string, body: unknown, cookie = alice) =>
+	f.send("PUT", `/api/transactions/${id}`, { body, cookie });
 const detail = async (id: string, cookie = alice) =>
 	(await (
 		await f.send("GET", `/api/transactions/${id}`, { cookie })
@@ -384,7 +381,7 @@ describe("TEST-F07-07 / AC-F07-07 access control", () => {
 			allocations: [{ accountId: a.Dining, amount: "1.00" }],
 		});
 
-		const anonymous = await correct(ids.charge, body, undefined);
+		const anonymous = await correct(ids.charge, body, "");
 		expect(anonymous.status).toBe(401);
 		expect(await anonymous.json()).toMatchObject({ code: "UNAUTHENTICATED" });
 

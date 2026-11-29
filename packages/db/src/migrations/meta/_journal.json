@@ -43,6 +43,13 @@
       "when": 1795868853070,
       "tag": "0005_payment_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795916373518,
+      "tag": "0007_transaction_corrected_at",
+      "breakpoints": true
     }
   ]
 }
