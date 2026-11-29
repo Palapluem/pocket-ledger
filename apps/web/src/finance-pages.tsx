@@ -472,6 +472,18 @@ export function AccountsPage() {
 
 type AllocationDraft = { accountId: string; amount: string };
 
+/** RECEIVE allocation types allowed by the System SDS effect matrix (Sprint 2 F-04). */
+const RECEIVE_LINE_TYPES: Account["type"][] = [
+	"INCOME",
+	"LOAN_GIVEN",
+	"LOAN_TAKEN",
+	"CASH",
+];
+const receiveLineAccounts = (value: Account[]) =>
+	RECEIVE_LINE_TYPES.flatMap((type) =>
+		value.filter((account) => account.type === type),
+	);
+
 export function ReceiveMoneyPage() {
 	const [accounts, setAccounts] = useState<Account[]>([]);
 	const [primaryAccountId, setPrimaryAccountId] = useState("");
@@ -489,7 +501,7 @@ export function ReceiveMoneyPage() {
 	const [error, setError] = useState<string>();
 	const [status, setStatus] = useState<string>();
 	const [saved, setSaved] = useState<Transaction>();
-	const [incomeAccounts, setIncomeAccounts] = useState<Account[]>([]);
+	const [lineAccounts, setLineAccounts] = useState<Account[]>([]);
 	const [cashAccounts, setCashAccounts] = useState<Account[]>([]);
 
 	const loadAccounts = useCallback(async () => {
@@ -499,12 +511,20 @@ export function ReceiveMoneyPage() {
 			const value = await api.accounts();
 			if (!loadActiveRef.current) return;
 			const cash = value.filter((account) => account.type === "CASH");
-			const income = value.filter((account) => account.type === "INCOME");
+			const choices = receiveLineAccounts(value);
+			const primary = cash[0]?.id ?? "";
 			setAccounts(value);
 			setCashAccounts(cash);
-			setIncomeAccounts(income);
-			setPrimaryAccountId(cash[0]?.id ?? "");
-			setAllocations([{ accountId: income[0]?.id ?? "", amount: "" }]);
+			setLineAccounts(choices);
+			setPrimaryAccountId(primary);
+			// The first line defaults to the first Income account (the Sprint 1 salary case).
+			setAllocations([
+				{
+					accountId:
+						choices.find((account) => account.id !== primary)?.id ?? "",
+					amount: "",
+				},
+			]);
 		} catch (reason) {
 			if (loadActiveRef.current)
 				setLoadError(
@@ -571,9 +591,7 @@ export function ReceiveMoneyPage() {
 			setSaved(verified);
 			setAccounts(refreshed);
 			setCashAccounts(refreshed.filter((account) => account.type === "CASH"));
-			setIncomeAccounts(
-				refreshed.filter((account) => account.type === "INCOME"),
-			);
+			setLineAccounts(receiveLineAccounts(refreshed));
 			setStatus("Saved transaction and verified it with a fresh history read.");
 		} catch {
 			setError(
@@ -585,13 +603,25 @@ export function ReceiveMoneyPage() {
 		}
 	};
 
-	const usedIncomeIds = new Set(allocations.map((line) => line.accountId));
+	const usedLineIds = new Set(allocations.map((line) => line.accountId));
+	const lineChoices = lineAccounts.filter(
+		(account) => account.id !== primaryAccountId,
+	);
+	const changePrimary = (next: string) => {
+		setPrimaryAccountId(next);
+		setAllocations((current) =>
+			current.map((line) =>
+				line.accountId === next ? { ...line, accountId: "" } : line,
+			),
+		);
+	};
 
 	return (
 		<section className="card wide financial-page">
 			<h1>Receive money</h1>
 			<p className="muted">
-				Record salary received into your own cash account.
+				Record money received into your own cash account: income, new borrowing,
+				a loan repaid to you, or a transfer from another cash account.
 			</p>
 			<PageNavigation />
 			{loading && <p role="status">Loading accounts…</p>}
@@ -607,23 +637,23 @@ export function ReceiveMoneyPage() {
 			)}
 			{!loading &&
 				!loadError &&
-				(cashAccounts.length === 0 || incomeAccounts.length === 0) && (
+				(cashAccounts.length === 0 || lineAccounts.length < 2) && (
 					<p className="empty-state">
-						A Cash account and an Income account are required before recording a
-						receipt.
+						A Cash account and another Income, loan or Cash account are required
+						before recording a receipt.
 					</p>
 				)}
 			{!loading &&
 				!loadError &&
 				cashAccounts.length > 0 &&
-				incomeAccounts.length > 0 && (
+				lineAccounts.length >= 2 && (
 					<form className="transaction-form" onSubmit={submit}>
 						<label>
 							Cash account
 							<select
 								required
 								value={primaryAccountId}
-								onChange={(event) => setPrimaryAccountId(event.target.value)}
+								onChange={(event) => changePrimary(event.target.value)}
 							>
 								{cashAccounts.map((account) => (
 									<option key={account.id} value={account.id}>
@@ -655,10 +685,10 @@ export function ReceiveMoneyPage() {
 						<fieldset className="allocation-fieldset">
 							<legend>Allocate receipt</legend>
 							{allocations.map((line, index) => {
-								const available = incomeAccounts.filter(
+								const available = lineChoices.filter(
 									(account) =>
 										account.id === line.accountId ||
-										!usedIncomeIds.has(account.id),
+										!usedLineIds.has(account.id),
 								);
 								return (
 									<div
@@ -666,7 +696,7 @@ export function ReceiveMoneyPage() {
 										key={line.accountId || `line-${index}`}
 									>
 										<label>
-											Income account
+											Allocation account
 											<select
 												required
 												value={line.accountId}
@@ -680,9 +710,10 @@ export function ReceiveMoneyPage() {
 													)
 												}
 											>
+												<option value="">Choose…</option>
 												{available.map((account) => (
 													<option key={account.id} value={account.id}>
-														{account.name}
+														{account.name} ({accountTypeLabel[account.type]})
 													</option>
 												))}
 											</select>
@@ -724,12 +755,12 @@ export function ReceiveMoneyPage() {
 							<button
 								className="secondary"
 								type="button"
-								disabled={incomeAccounts.every((account) =>
-									usedIncomeIds.has(account.id),
+								disabled={lineChoices.every((account) =>
+									usedLineIds.has(account.id),
 								)}
 								onClick={() => {
-									const next = incomeAccounts.find(
-										(account) => !usedIncomeIds.has(account.id),
+									const next = lineChoices.find(
+										(account) => !usedLineIds.has(account.id),
 									);
 									if (next)
 										setAllocations((current) => [
