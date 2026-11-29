@@ -4,6 +4,7 @@ import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import { Elysia } from "elysia";
 
 import { formatAmount, isCalendarDate } from "./money";
+import { readSnapshot } from "./snapshot";
 
 /** Sprint 2 F-06 reporting (contract docs/sprints/sprint-2/f06-history-and-summaries.md). */
 
@@ -137,29 +138,34 @@ export function reportRoutes(deps: {
 				"Give both from and to as YYYY-MM-DD with from on or before to.",
 			);
 
-		const owned = await db
-			.select({ id: accounts.id, name: accounts.name, type: accounts.type })
-			.from(accounts)
-			.where(
-				and(
-					eq(accounts.ownerId, identity.id),
-					inArray(accounts.type, ["INCOME", "EXPENSE"]),
-				),
-			)
-			.orderBy(asc(accounts.name), asc(accounts.id));
-		// Owner scope on both tables before aggregation; the range is inclusive (D-04).
-		const rows = await db
-			.select({ accountId: lines.accountId, amount: lines.amountSatang })
-			.from(lines)
-			.innerJoin(txns, eq(txns.id, lines.transactionId))
-			.where(
-				and(
-					eq(lines.ownerId, identity.id),
-					eq(txns.ownerId, identity.id),
-					gte(txns.occurredOn, from),
-					lte(txns.occurredOn, to),
-				),
-			);
+		// One snapshot for the account list and the line totals, so a correction that
+		// commits meanwhile is wholly visible or wholly invisible (F-07, AC-F07-12).
+		const { owned, rows } = await readSnapshot(db, async (q) => {
+			const owned = await q
+				.select({ id: accounts.id, name: accounts.name, type: accounts.type })
+				.from(accounts)
+				.where(
+					and(
+						eq(accounts.ownerId, identity.id),
+						inArray(accounts.type, ["INCOME", "EXPENSE"]),
+					),
+				)
+				.orderBy(asc(accounts.name), asc(accounts.id));
+			// Owner scope on both tables before aggregation; the range is inclusive (D-04).
+			const rows = await q
+				.select({ accountId: lines.accountId, amount: lines.amountSatang })
+				.from(lines)
+				.innerJoin(txns, eq(txns.id, lines.transactionId))
+				.where(
+					and(
+						eq(lines.ownerId, identity.id),
+						eq(txns.ownerId, identity.id),
+						gte(txns.occurredOn, from),
+						lte(txns.occurredOn, to),
+					),
+				);
+			return { owned, rows };
+		});
 		const totals = new Map<string, { satang: bigint; lines: number }>();
 		for (const row of rows) {
 			const current = totals.get(row.accountId) ?? { satang: 0n, lines: 0 };

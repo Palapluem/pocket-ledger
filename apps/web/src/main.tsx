@@ -356,6 +356,53 @@ function NewPaymentPage() {
 	);
 }
 
+/** F-07 (D-09): correct one saved transaction in place, from its history entry. */
+const correctTransactionRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/transactions/$transactionId/correct",
+	beforeLoad: requireFinancialUser,
+	loader: async ({ params }) => {
+		const accounts = await api.accounts();
+		try {
+			return {
+				accounts,
+				transaction: await api.getTransaction(params.transactionId),
+			};
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404)
+				return { accounts, transaction: null };
+			throw e;
+		}
+	},
+	pendingMs: 200,
+	pendingComponent: () => <Loading label="Loading the saved transaction…" />,
+	errorComponent: () => <LoadFailed what="the saved transaction" />,
+	component: CorrectTransactionPage,
+});
+
+function CorrectTransactionPage() {
+	const { accounts, transaction } = correctTransactionRoute.useLoaderData();
+	const navigate = useNavigate();
+	if (!transaction)
+		return (
+			<section className="card">
+				<h1>Transaction not found</h1>
+				<p className="error" role="alert">
+					This transaction is not available.
+				</p>
+				<Link to="/transactions">Back to transaction history</Link>
+			</section>
+		);
+	return (
+		<PaymentForm
+			key={transaction.id}
+			accounts={accounts}
+			correcting={{ id: transaction.id, draft: transaction }}
+			onSaved={() => navigate({ to: "/overview" })}
+		/>
+	);
+}
+
 const router = createRouter({
 	routeTree: rootRoute.addChildren([
 		indexRoute,
@@ -366,6 +413,7 @@ const router = createRouter({
 		accountsRoute,
 		receiveMoneyRoute,
 		transactionHistoryRoute,
+		correctTransactionRoute,
 		categorySummaryRoute,
 	]),
 });

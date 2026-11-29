@@ -47,6 +47,8 @@ export type Transaction = {
 	total: string;
 	memo: string | null;
 	createdAt: string;
+	/** F-07 (D-09): when the transaction was last corrected; null if never. */
+	correctedAt?: string | null;
 	allocations: TransactionAllocation[];
 };
 
@@ -134,10 +136,21 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 	return body as T;
 }
 
-async function createTransaction(input: NewTransaction): Promise<Transaction> {
+/** F-07: replaces one owned transaction in place; never retried automatically. */
+const correctTransaction = (id: string, input: NewTransaction) =>
+	submitTransaction(`/api/transactions/${id}`, "PUT", input);
+
+const createTransaction = (input: NewTransaction) =>
+	submitTransaction("/api/transactions", "POST", input);
+
+async function submitTransaction(
+	path: string,
+	method: "POST" | "PUT",
+	input: NewTransaction,
+): Promise<Transaction> {
 	try {
-		return await request<Transaction>("/api/transactions", {
-			method: "POST",
+		return await request<Transaction>(path, {
+			method,
 			body: JSON.stringify(input),
 			signal: AbortSignal.timeout(15_000),
 		});
@@ -207,5 +220,6 @@ export const api = {
 		request<Transaction>(`/api/transactions/${id}`),
 	summary: () => request<Summary>("/api/summary"),
 	createTransaction,
+	correctTransaction,
 	health: () => request<{ status: string; commit: string }>("/api/health"),
 };
