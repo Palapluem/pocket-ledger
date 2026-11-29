@@ -19,6 +19,7 @@ import {
 	ReceiveMoneyPage,
 	TransactionHistoryPage,
 } from "./finance-pages";
+import { CategorySummaryPage } from "./reports";
 import "./styles.css";
 
 function Footer() {
@@ -185,6 +186,7 @@ function OverviewPage() {
 							Make a payment or record a charge
 						</Link>
 						<Link to="/transactions">Transaction history</Link>
+						<Link to="/summary">Category summary</Link>
 					</>
 				)}
 				<SignOutButton />
@@ -220,6 +222,13 @@ const transactionHistoryRoute = createRoute({
 	path: "/transactions",
 	beforeLoad: requireFinancialUser,
 	component: TransactionHistoryPage,
+});
+
+const categorySummaryRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/summary",
+	beforeLoad: requireFinancialUser,
+	component: CategorySummaryPage,
 });
 
 const adminRoute = createRoute({
@@ -357,6 +366,7 @@ const router = createRouter({
 		accountsRoute,
 		receiveMoneyRoute,
 		transactionHistoryRoute,
+		categorySummaryRoute,
 	]),
 });
 

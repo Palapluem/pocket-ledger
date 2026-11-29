@@ -110,10 +110,7 @@ describe("S2-F06-TEST-05 / S2-F06-AC-09, AC-10 range validation and scope", () =
 	});
 
 	test("User B sees only their own allocations", async () => {
-		const { body } = await categories(
-			"?from=2026-11-01&to=2026-11-30",
-			fx.bob,
-		);
+		const { body } = await categories("?from=2026-11-01&to=2026-11-30", fx.bob);
 		expect(body).toMatchObject({
 			income: { total: "0.00" },
 			expense: {

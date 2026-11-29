@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@pocket-ledger/db";
 import { eq } from "drizzle-orm";
-
-import { FIXTURE } from "./helpers";
 import { f06Fixture } from "./f06-fixture";
+import { FIXTURE } from "./helpers";
 
 let fx: Awaited<ReturnType<typeof f06Fixture>>;
 
@@ -62,9 +61,7 @@ describe("S2-F06-TEST-01 / S2-F06-AC-01 to AC-04 history filters", () => {
 	test("(o) filters combine with AND", async () => {
 		const a = fx.f.accounts.userA;
 		expect(
-			await refs(
-				`?form=PAYMENT&accountId=${a.Dining}&from=2026-11-04&q=SNACK`,
-			),
+			await refs(`?form=PAYMENT&accountId=${a.Dining}&from=2026-11-04&q=SNACK`),
 		).toEqual(["T4"]);
 	});
 });
