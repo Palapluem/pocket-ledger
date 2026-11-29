@@ -919,3 +919,46 @@ describe("corrections of the #61 receive/payment combinations", () => {
 		expect((await detail(mixed.id)).correctedAt).toBeNull();
 	});
 });
+
+describe("TEST-F07-18 / AC-F07-15 correction with renamed and newly created accounts (#63)", () => {
+	test("a rename does not touch transactions; a correction can use a renamed and a new account", async () => {
+		const a = f.accounts.userA;
+		const renameRes = await f.send("PATCH", `/api/accounts/${a.Dining}`, {
+			body: { name: "Eating out" },
+			cookie: alice,
+		});
+		expect(renameRes.status).toBe(200);
+		// The rename leaves the saved transaction unchanged (same allocation account IDs).
+		const afterRename = await detail(ids.charge);
+		expect(afterRename.correctedAt).toBeNull();
+		expect(afterRename.allocations.map((l) => l.accountId)).toEqual([
+			a.Dining,
+			a.Groceries,
+		]);
+
+		const created = await f.send("POST", "/api/accounts", {
+			body: { name: "Coffee", type: "EXPENSE" },
+			cookie: alice,
+		});
+		expect(created.status).toBe(201);
+		const coffee = ((await created.json()) as { id: string }).id;
+
+		const res = await correct(
+			ids.charge,
+			cardCharge(a, {
+				allocations: [
+					{ accountId: a.Dining, amount: "900.00" },
+					{ accountId: coffee, amount: "300.00" },
+				],
+			}),
+		);
+		expect(res.status).toBe(200);
+		expect(await f.balances(alice)).toMatchObject({
+			"Eating out": "900.00",
+			Coffee: "300.00",
+			Groceries: "0.00",
+			"Credit card": "700.00",
+		});
+		expect(await f.counts()).toEqual({ transactions: 3, lines: 4 });
+	});
+});
