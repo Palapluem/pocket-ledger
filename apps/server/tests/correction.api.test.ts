@@ -709,6 +709,60 @@ describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transacti
 		const charge = list.find((t) => t.id === ids.charge) as Tx;
 		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
 	});
+
+	test("a filtered history returns one complete version (TEST-F07-15)", async () => {
+		const a = f.accounts.userA;
+		const history = (await interleave(() =>
+			f.send("GET", `/api/transactions?accountId=${a.Dining}`, {
+				cookie: alice,
+			}),
+		)) as Tx[];
+		expect(history.map((t) => t.id)).toEqual([ids.charge]);
+		const charge = history[0] as Tx;
+		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
+	});
+
+	test("create and rename account responses read one version (TEST-F07-17)", async () => {
+		const a = f.accounts.userA;
+		type Dto = { name: string; balance: string };
+		const renamed = (await interleave(() =>
+			f.send("PATCH", `/api/accounts/${a["Credit card"]}`, {
+				body: { name: "Visa card" },
+				cookie: alice,
+			}),
+		)) as Dto;
+		expect(renamed.name).toBe("Visa card");
+		expect(["700.00", "1000.00"]).toContain(renamed.balance);
+		const dining = (await interleave(() =>
+			f.send("PATCH", `/api/accounts/${a.Dining}`, {
+				body: { name: "Eating out" },
+				cookie: alice,
+			}),
+		)) as Dto;
+		expect(["900.00", "700.00"]).toContain(dining.balance);
+	});
+
+	test("the category summary returns one version (TEST-F07-16)", async () => {
+		const body = (await interleave(() =>
+			f.send("GET", "/api/summary/categories?from=2026-11-01&to=2026-11-30", {
+				cookie: alice,
+			}),
+		)) as {
+			expense: {
+				total: string;
+				accounts: { name: string; total: string }[];
+			};
+		};
+		const version = body.expense.total === OLD.expense ? OLD : NEW;
+		expect(body.expense.total).toBe(version.expense);
+		const totals = Object.fromEntries(
+			body.expense.accounts.map((r) => [r.name, r.total]),
+		);
+		expect(totals).toMatchObject({
+			Dining: version.balances.Dining,
+			Groceries: version.balances.Groceries,
+		});
+	});
 });
 
 // Sprint 2 #61 (F-04/F-05) widened the RECEIVE/PAYMENT combinations; F-07 must correct
@@ -890,5 +944,48 @@ describe("corrections of the #61 receive/payment combinations", () => {
 			expect(await snapshot(id)).toEqual(before);
 		}
 		expect((await detail(mixed.id)).correctedAt).toBeNull();
+	});
+});
+
+describe("TEST-F07-18 / AC-F07-15 correction with renamed and newly created accounts (#63)", () => {
+	test("a rename does not touch transactions; a correction can use a renamed and a new account", async () => {
+		const a = f.accounts.userA;
+		const renameRes = await f.send("PATCH", `/api/accounts/${a.Dining}`, {
+			body: { name: "Eating out" },
+			cookie: alice,
+		});
+		expect(renameRes.status).toBe(200);
+		// The rename leaves the saved transaction unchanged (same allocation account IDs).
+		const afterRename = await detail(ids.charge);
+		expect(afterRename.correctedAt).toBeNull();
+		expect(afterRename.allocations.map((l) => l.accountId)).toEqual([
+			a.Dining,
+			a.Groceries,
+		]);
+
+		const created = await f.send("POST", "/api/accounts", {
+			body: { name: "Coffee", type: "EXPENSE" },
+			cookie: alice,
+		});
+		expect(created.status).toBe(201);
+		const coffee = ((await created.json()) as { id: string }).id;
+
+		const res = await correct(
+			ids.charge,
+			cardCharge(a, {
+				allocations: [
+					{ accountId: a.Dining, amount: "900.00" },
+					{ accountId: coffee, amount: "300.00" },
+				],
+			}),
+		);
+		expect(res.status).toBe(200);
+		expect(await f.balances(alice)).toMatchObject({
+			"Eating out": "900.00",
+			Coffee: "300.00",
+			Groceries: "0.00",
+			"Credit card": "700.00",
+		});
+		expect(await f.counts()).toEqual({ transactions: 3, lines: 4 });
 	});
 });

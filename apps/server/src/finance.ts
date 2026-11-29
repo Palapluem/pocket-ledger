@@ -15,10 +15,10 @@ import {
 	primaryEffect,
 } from "./money";
 import { matchesHistory, parseHistoryQuery } from "./reports";
+import { type Query, readSnapshot } from "./snapshot";
 
 type Identity = { id: string; displayName: string; role: string };
 type Failure = (status: number, code: string, message: string) => Response;
-type Query = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 const { accounts, transactions: txns } = schema;
 const lines = schema.transactionAllocations;
@@ -72,23 +72,12 @@ class Rejection extends Error {
 	}
 }
 
-/**
- * F-07 consistent reads (PR #64 review): a response built from several queries runs them
- * in one read-only REPEATABLE READ transaction, so every query sees the same snapshot and
- * a correction committing meanwhile is either wholly visible or wholly invisible.
- */
-const readSnapshot = <T>(db: Database, read: (q: Query) => Promise<T>) =>
-	db.transaction(read, {
-		isolationLevel: "repeatable read",
-		accessMode: "read only",
-	});
-
 type AccountRow = typeof accounts.$inferSelect;
 type TransactionRow = typeof txns.$inferSelect;
 type LineRow = typeof lines.$inferSelect;
 
 /** Every account and transaction of one owner; scoped before any calculation. */
-async function loadLedger(q: Query, ownerId: string) {
+export async function loadLedger(q: Query, ownerId: string) {
 	const accountRows = await q
 		.select()
 		.from(accounts)
@@ -151,7 +140,20 @@ const transactionDto = (t: TransactionRow & { lines: LineRow[] }) => ({
 	})),
 });
 
-function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
+/** One account's response DTO, read from one snapshot (F-07 consistent reads). */
+export async function accountDtoById(
+	db: Database,
+	ownerId: string,
+	id: string,
+) {
+	const dto = accountDtos(
+		await readSnapshot(db, (q) => loadLedger(q, ownerId)),
+	).find((item) => item.id === id);
+	if (!dto) throw new Error("account DTO was not produced");
+	return dto;
+}
+
+export function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 	const balances = deriveBalances(
 		ledger.accounts,
 		ledger.transactions.map(asLedger),
@@ -333,6 +335,16 @@ export async function validateTransaction(
 			`A payment from this account cannot exceed THB ${formatAmount(primary.paymentLimitSatang)}.`,
 		);
 
+	// Sprint 2 F-03: a balance-bearing account without an opening date is not
+	// initialized and cannot be used until its opening state is saved.
+	const uninitialized = locked.find(
+		(a) => isBalanceAccount(a.type) && a.openingDate === null,
+	);
+	if (uninitialized)
+		throw ruleRejection(
+			"INVALID_DATE",
+			`Set the opening amount and date of "${uninitialized.name}" before using it in a transaction.`,
+		);
 	if (input.date > bangkokToday())
 		throw ruleRejection("INVALID_DATE", "The date cannot be later than today.");
 	if (
@@ -604,7 +616,7 @@ export function financeRoutes(deps: {
 			const openingDate = input.date;
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -681,19 +693,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const updatedLedger = {
-						...ledger,
-						accounts: ledger.accounts.map((row) =>
-							row.id === updated.id ? updated : row,
-						),
-					};
-					const result = accountDtos(updatedLedger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);
@@ -729,7 +734,7 @@ export function financeRoutes(deps: {
 				return failure(404, "NOT_FOUND", "Account not found.");
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -764,14 +769,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const ledger = await loadLedger(tx, guard.identity.id);
-					const result = accountDtos(ledger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);

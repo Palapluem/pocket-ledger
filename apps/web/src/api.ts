@@ -195,6 +195,18 @@ export const api = {
 			method: "PUT",
 			body: JSON.stringify({ amount, date }),
 		}),
+	/** Sprint 2 F-03: create an owned account of any of the five types. */
+	createAccount: (name: string, type: AccountType) =>
+		request<Account>("/api/accounts", {
+			method: "POST",
+			body: JSON.stringify({ name, type }),
+		}),
+	/** Sprint 2 F-03: rename an owned account; nothing else can change. */
+	renameAccount: (id: string, name: string) =>
+		request<Account>(`/api/accounts/${id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ name }),
+		}),
 	updatePaymentLimit: (id: string, paymentLimit: string | null) =>
 		request<Account>(`/api/accounts/${id}/payment-limit`, {
 			method: "PUT",

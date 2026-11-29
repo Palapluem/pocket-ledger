@@ -87,12 +87,16 @@ describe("TEST-09 / AC-09 through AC-12 account foundation", () => {
 			"00000000-0000-4000-8000-000000000102",
 			"00000000-0000-4000-8000-000000000101",
 		] as const;
+		// D-09 (Sprint 2) forbids equal names per owner ignoring case, so the tie uses two
+		// names that compare equal for display ordering but differ in storage: "Café" in
+		// composed (NFC) and decomposed (NFD) form.
+		const names = ["Caf\u00e9", "Cafe\u0301"];
 		await db.insert(schema.accounts).values(
 			ids.map((id, index) => ({
 				id,
 				ownerId: user.id,
 				key: `same-name-${index}`,
-				name: "Bank",
+				name: names[index] as string,
 				type: "CASH" as const,
 				currency: "THB",
 			})),
