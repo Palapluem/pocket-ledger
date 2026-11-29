@@ -1,6 +1,6 @@
 # Sprint 3 feature engineering contracts
 
-Draft 0.2, 29 November 2026. Revision 0.2 moves F-08 favourites to in progress (implementation on this branch) before its tests are written. Draft 0.1, 29 November 2026. Issue #65; branch `feature/s3-f08-duplicate` (built on `feature/s2-f07-correction`, PR #64, because the duplicate reuses the F-07 transaction form and the shared validation). Implementer Natthawat; reviewer Wisit (Palapluem). This revision is written before any Sprint 3 test or code.
+Draft 0.3, 29 November 2026. Revision 0.3 answers the PR #66 review: a late response for one transaction must not replace the detail of another the User has since selected (AC-F08-15, TEST-F08-15). Draft 0.2, 29 November 2026. Revision 0.2 moves F-08 favourites to in progress (implementation on this branch) before its tests are written. Draft 0.1, 29 November 2026. Issue #65; branch `feature/s3-f08-duplicate` (built on `feature/s2-f07-correction`, PR #64, because the duplicate reuses the F-07 transaction form and the shared validation). Implementer Natthawat; reviewer Wisit (Palapluem). This revision is written before any Sprint 3 test or code.
 
 Sprint 3 goal (`docs/sprints/plan.md`): implement F-08 favourites and editable duplication, finish reports, reconcile UAT, regression, usability and release debt. Meaningful tested progress is due on 29 November 2026; the complete verified product is due at Final Delivery, 13 December 2026.
 
@@ -15,6 +15,7 @@ Sprint 3 goal (`docs/sprints/plan.md`): implement F-08 favourites and editable d
 | --- | --- | --- |
 | 0.1, 29 November 2026 | First Sprint 3 contract: F-08 duplicate (in progress), F-08 favourites and report polish (planned), AC, STS and DoD | Pre-code revision. No result is claimed. Duplicate tests are written next (red), then the implementation |
 | 0.2, 29 November 2026 | Start F-08 favourites with the proposed flag model; add the precise error order and STS rows | Pre-code revision for favourites. If Wisit prefers a separate template record, the favourites part of this branch is revised before merge |
+| 0.3, 29 November 2026 | PR #66 review (Wisit): a delayed favourite response for A replaced the selected detail after the User had moved to B, so Correct or Duplicate could target the wrong record. The same race existed for a delayed detail read | Adds AC-F08-15 and TEST-F08-15 (red first). The history page applies a favourite or detail response to the detail only while that transaction is still the selected one; the favourite itself is still saved and the list entry updated. No API, data or money rule changes |
 
 ## Decision basis
 
@@ -63,6 +64,7 @@ Interface (**open for confirmation**: "a favourite is a flag on a saved transact
 | AC-F08-12 | `GET /api/favourites` returns only the owner's favourites, newest marked first, with current corrected values | FR-11; BR-01 | TEST-F08-12 |
 | AC-F08-13 | Anonymous 401, Administrator 403, another User's or unknown transaction 404 on every favourite operation; the target is unchanged | BR-01/02; NFR-01 | TEST-F08-13 |
 | AC-F08-14 | In the browser, the User marks a favourite, opens Favourites, chooses Start new entry, saves it and sees a new history entry; the favourite is unchanged | FR-11/12; NFR-02 | TEST-F08-14 |
+| AC-F08-15 | On the history page, a favourite or detail response for transaction A that arrives after the User has selected B leaves B on screen; Correct and Duplicate target B; A's favourite is still saved | FR-11/12; NFR-02 | TEST-F08-15 |
 
 ## F-06 report polish (Sprint 3 part) — planned
 
@@ -95,6 +97,7 @@ Fixture: the Sprint 1 independent fixture (`apps/server/tests/finance-helpers.ts
 | TEST-F08-12 / AC-F08-12 / I; same file | Mark the salary, then the charge; User B marks their own charge; correct A's charge to 1,500.00 | A's list is [charge, salary] (newest marked first) and shows total 1,500.00; B's list holds only B's charge; an empty list is `[]` | In progress |
 | TEST-F08-13 / AC-F08-13 / I; same file | Anonymous, Administrator, User B on A's charge, unknown UUID and `not-a-uuid`, for PUT, DELETE and `GET /api/favourites` | 401 / 403 / 404 with `Transaction not found.`; A's flag unchanged | In progress |
 | TEST-F08-14 / AC-F08-14 / E; `e2e/sprint-3/favourites.spec.ts` | Dedicated E2E User records a charge; History → View → Mark as favourite; Favourites page → Start new entry → Save new transaction; then Remove from favourites | Favourites lists the charge; the new entry appears in history (two entries) while the favourite remains one; after removal the Favourites page shows its empty state | In progress |
+| TEST-F08-15 / AC-F08-15 / E; `e2e/sprint-3/selection-race.spec.ts` | Dedicated E2E User records charges A and B. (1) View A, Mark as favourite with the PUT held by `page.route`, View B, then release the PUT. (2) With A's detail GET held, View A then View B, then release the GET | (1) The detail still shows B with Mark as favourite; Correct and Duplicate link to B's ID; Duplicate opens B's 400.00; Favourites lists only A. (2) The detail still shows B and Correct links to B | In progress |
 | TEST-S3-R-01 to TEST-S3-R-04 / AC-S3-R-01 to AC-S3-R-04 / I+E; `apps/server/tests/reports.api.test.ts`, `e2e/sprint-3/report.spec.ts` | As in the AC table | As in the AC table | Planned; NOT WRITTEN |
 
 Red-before-green note for the duplicate: the duplicate adds no server code; it saves through the existing POST. TEST-F08-01 to TEST-F08-03 therefore guard existing server behavior and are expected to **pass** on the red commit; they are written first so the duplicate's server-side guarantees are fixed before the UI. The red evidence for the new behavior is TEST-F08-04, which must fail on the red commit because the Duplicate action does not exist.
