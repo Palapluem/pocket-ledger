@@ -71,6 +71,17 @@ class Rejection extends Error {
 	}
 }
 
+/**
+ * F-07 consistent reads (PR #64 review): a response built from several queries runs them
+ * in one read-only REPEATABLE READ transaction, so every query sees the same snapshot and
+ * a correction committing meanwhile is either wholly visible or wholly invisible.
+ */
+const readSnapshot = <T>(db: Database, read: (q: Query) => Promise<T>) =>
+	db.transaction(read, {
+		isolationLevel: "repeatable read",
+		accessMode: "read only",
+	});
+
 type AccountRow = typeof accounts.$inferSelect;
 type TransactionRow = typeof txns.$inferSelect;
 type LineRow = typeof lines.$inferSelect;
@@ -505,7 +516,12 @@ export function financeRoutes(deps: {
 		.get("/api/accounts", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
-			return json(200, accountDtos(await loadLedger(db, guard.identity.id)));
+			return json(
+				200,
+				accountDtos(
+					await readSnapshot(db, (q) => loadLedger(q, guard.identity.id)),
+				),
+			);
 		})
 		.get("/api/accounts/:id", async ({ request, params }) => {
 			const guard = await requireUser(request);
@@ -513,7 +529,9 @@ export function financeRoutes(deps: {
 			const notFound = failure(404, "NOT_FOUND", "Account not found.");
 			if (!UUID.test(params.id)) return notFound;
 
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			if (!ledger.accounts.some((account) => account.id === params.id))
 				return notFound;
 			const account = accountDtos(ledger).find((item) => item.id === params.id);
@@ -718,7 +736,9 @@ export function financeRoutes(deps: {
 		.get("/api/transactions", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			return json(200, ledger.transactions.map(transactionDto));
 		})
 		.get("/api/transactions/:id", async ({ request, params }) => {
@@ -726,19 +746,22 @@ export function financeRoutes(deps: {
 			if (guard.error) return guard.error;
 			const notFound = failure(404, "NOT_FOUND", "Transaction not found.");
 			if (!UUID.test(params.id)) return notFound;
-			const [row] = await db
-				.select()
-				.from(txns)
-				.where(
-					and(eq(txns.id, params.id), eq(txns.ownerId, guard.identity.id)),
-				);
-			if (!row) return notFound;
-			const rowLines = await db
-				.select()
-				.from(lines)
-				.where(eq(lines.transactionId, row.id))
-				.orderBy(asc(lines.position));
-			return json(200, transactionDto({ ...row, lines: rowLines }));
+			const found = await readSnapshot(db, async (q) => {
+				const [row] = await q
+					.select()
+					.from(txns)
+					.where(
+						and(eq(txns.id, params.id), eq(txns.ownerId, guard.identity.id)),
+					);
+				if (!row) return null;
+				const rowLines = await q
+					.select()
+					.from(lines)
+					.where(eq(lines.transactionId, row.id))
+					.orderBy(asc(lines.position));
+				return { ...row, lines: rowLines };
+			});
+			return found ? json(200, transactionDto(found)) : notFound;
 		})
 		.post("/api/transactions", async ({ request }) => {
 			const guard = await requireUser(request);
@@ -821,7 +844,9 @@ export function financeRoutes(deps: {
 					"INVALID_RANGE",
 					"Give both from and to as YYYY-MM-DD with from on or before to.",
 				);
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			const types = new Map(ledger.accounts.map((a) => [a.id, a.type]));
 			let income = 0n;
 			let expense = 0n;
