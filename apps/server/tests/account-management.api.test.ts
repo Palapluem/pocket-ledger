@@ -262,13 +262,26 @@ describe("S2-F03-STS-06 / S2-F03-AC-05 new classification accounts and unchanged
 			{ body: { amount: "0.00", date: "2026-11-01" }, cookie: alice },
 		);
 		expect(opened.status).toBe(200);
-		const receive = await f.send("POST", "/api/transactions", {
+		// Sprint 2 F-04 (#61): a RECEIVE allocated to a Loan Taken account is new borrowing.
+		const borrowed = await f.send("POST", "/api/transactions", {
 			body: {
 				form: "RECEIVE",
 				primaryAccountId: f.accounts.userA.Bank,
 				date: "2026-11-05",
 				total: "50.00",
 				allocations: [{ accountId: car.id, amount: "50.00" }],
+			},
+			cookie: alice,
+		});
+		expect(borrowed.status).toBe(201);
+		// An Expense allocation on RECEIVE stays outside the D-03 matrix.
+		const receive = await f.send("POST", "/api/transactions", {
+			body: {
+				form: "RECEIVE",
+				primaryAccountId: f.accounts.userA.Bank,
+				date: "2026-11-05",
+				total: "50.00",
+				allocations: [{ accountId: rent.id, amount: "50.00" }],
 			},
 			cookie: alice,
 		});
