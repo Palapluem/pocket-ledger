@@ -30,6 +30,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-limit-pass",
 	},
+	/** Used only by the Sprint 2 F-07 correction journey (TEST-F07-11). */
+	corrector: {
+		email: "cora@e2e.test",
+		displayName: "Cora",
+		role: "user" as const,
+		password: "e2e-corrector-pass",
+	},
 	/** Used only by the Lab 5 live-check receipt test (scripts/live-check.ts). */
 	receipt: {
 		email: "rex@e2e.test",
