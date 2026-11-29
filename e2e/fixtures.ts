@@ -37,6 +37,27 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-corrector-pass",
 	},
+	/** Used only by the Sprint 3 F-08 duplicate journey (TEST-F08-04). */
+	duplicator: {
+		email: "dana@e2e.test",
+		displayName: "Dana",
+		role: "user" as const,
+		password: "e2e-duplicator-pass",
+	},
+	/** Used only by the Sprint 3 F-08 favourites journey (TEST-F08-14). */
+	favourer: {
+		email: "fern@e2e.test",
+		displayName: "Fern",
+		role: "user" as const,
+		password: "e2e-favourer-pass",
+	},
+	/** Used only by the Sprint 3 F-08 delayed-response selection journey (TEST-F08-15). */
+	selector: {
+		email: "sel@e2e.test",
+		displayName: "Sel",
+		role: "user" as const,
+		password: "e2e-selector-pass",
+	},
 	/** Used only by the Sprint 2 F-03 account management journey (S2-F03-STS-10). */
 	accounts: {
 		email: "acel@e2e.test",

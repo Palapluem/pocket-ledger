@@ -194,15 +194,20 @@ export type TransactionDraft = {
 /**
  * The shared transaction form. Without `correcting` it records a new PAYMENT (Sprint 1).
  * With `correcting` (F-07, D-09) it is prefilled from the saved transaction, keeps its
- * form, and saves through PUT /api/transactions/:id.
+ * form, and saves through PUT /api/transactions/:id. With `duplicating` (F-08) it is
+ * prefilled from a saved transaction, dated today, and saves a NEW transaction through
+ * the normal POST; the original is never changed.
  */
 export function PaymentForm(props: {
 	accounts: Account[];
 	onSaved: () => Promise<void>;
 	correcting?: { id: string; draft: TransactionDraft };
+	duplicating?: TransactionDraft;
 }) {
-	const { accounts, onSaved, correcting } = props;
-	const initial = correcting?.draft;
+	const { accounts, onSaved, correcting, duplicating } = props;
+	const initial =
+		correcting?.draft ??
+		(duplicating && { ...duplicating, date: bangkokToday() });
 	const form: TransactionForm = initial?.form ?? "PAYMENT";
 	const primaries = accounts.filter((a) =>
 		form === "RECEIVE"
@@ -282,13 +287,22 @@ export function PaymentForm(props: {
 			<h1 id="payment-title">
 				{correcting
 					? "Correct this transaction"
-					: "Make a payment or record a charge"}
+					: duplicating
+						? "Duplicate as a new transaction"
+						: "Make a payment or record a charge"}
 			</h1>
 			{correcting && (
 				<p className="muted">
 					{form === "RECEIVE" ? "Receive money" : "Payment or charge"}. The
 					transaction type cannot change; every rule is checked again when you
 					save.
+				</p>
+			)}
+			{duplicating && (
+				<p className="muted">
+					{form === "RECEIVE" ? "Receive money" : "Payment or charge"}. Saving
+					records a new transaction dated as shown; the original stays
+					unchanged.
 				</p>
 			)}
 			<label>
@@ -402,7 +416,13 @@ export function PaymentForm(props: {
 			)}
 			<div className="row">
 				<button type="submit" disabled={pending}>
-					{pending ? "Saving…" : correcting ? "Save correction" : "Save"}
+					{pending
+						? "Saving…"
+						: correcting
+							? "Save correction"
+							: duplicating
+								? "Save new transaction"
+								: "Save"}
 				</button>
 				<Link to="/overview">Cancel</Link>
 			</div>
