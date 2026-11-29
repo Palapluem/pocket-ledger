@@ -7,6 +7,7 @@ import {
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 	uuid,
 } from "drizzle-orm/pg-core";
 
@@ -49,6 +50,16 @@ export const accounts = pgTable(
 		check(
 			"accounts_opening_amount_nonnegative",
 			sql`${table.openingAmountSatang} >= 0`,
+		),
+		/** D-09: names are unique per owner ignoring letter case. */
+		uniqueIndex("accounts_owner_name_lower_unique").on(
+			table.ownerId,
+			sql`lower(${table.name})`,
+		),
+		/** D-09: a stored name is trimmed and 1 to 80 characters long. */
+		check(
+			"accounts_name_valid",
+			sql`char_length(${table.name}) BETWEEN 1 AND 80 AND ${table.name} = btrim(${table.name})`,
 		),
 		check("accounts_currency_thb", sql`${table.currency} = 'THB'`),
 		check(
