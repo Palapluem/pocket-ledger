@@ -1,6 +1,15 @@
 // Sprint 2 F-03 migration 0006 upgrade path (Issue #46, PR #63 review;
 // docs/sprints/sprint-2/f03-account-management.md, S2-F03-STS-11 and S2-F03-STS-12).
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+} from "bun:test";
+import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +22,14 @@ import journal from "../../../packages/db/src/migrations/meta/_journal.json";
 
 import { assertOwnedTestDatabase, testDatabaseUrl } from "./helpers";
 
-const SCRATCH = "pl_upgrade_0006";
+/** A scratch database name is generated per test; only names matching this are ever dropped. */
+const SCRATCH_NAME = /^pocket_ledger_test_mig_[0-9a-f]{16}$/;
+/** Databases this run created (or attempted to create) and is therefore allowed to drop. */
+const createdByThisRun = new Set<string>();
 const MIGRATIONS = join(import.meta.dir, "../../../packages/db/src/migrations");
 
 let scratchUrl: string;
-let before0006: string;
+let before0006: string | undefined;
 let client: SQL;
 
 /** A migrations folder holding only the journal entries up to 0005_payment_limit. */
@@ -50,28 +62,53 @@ async function withOwnedServer<T>(
 	}
 }
 
-beforeEach(async () => {
-	const url = new URL(testDatabaseUrl());
-	url.pathname = `/${SCRATCH}`;
-	scratchUrl = url.href;
+/** Drops only databases this run created, whose generated name passes the strict check. */
+async function dropCreatedDatabases() {
+	if (createdByThisRun.size === 0) return;
 	await withOwnedServer(async (owned) => {
-		await owned.execute(
-			sql.raw(`DROP DATABASE IF EXISTS ${SCRATCH} WITH (FORCE)`),
-		);
-		await owned.execute(sql.raw(`CREATE DATABASE ${SCRATCH}`));
+		for (const name of [...createdByThisRun]) {
+			if (!SCRATCH_NAME.test(name))
+				throw new Error("Refusing to drop a database with an unexpected name.");
+			await owned.execute(
+				sql.raw(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`),
+			);
+			createdByThisRun.delete(name);
+		}
 	});
-	before0006 = await migrationsUpTo0005();
-	await runMigrations(scratchUrl, before0006);
-	client = new SQL(scratchUrl, { max: 1 });
+}
+
+async function cleanUp() {
+	await client?.close().catch(() => {});
+	client = undefined as unknown as SQL;
+	if (before0006) await rm(before0006, { recursive: true, force: true });
+	before0006 = undefined;
+	await dropCreatedDatabases();
+}
+
+beforeEach(async () => {
+	try {
+		const name = `pocket_ledger_test_mig_${randomBytes(8).toString("hex")}`;
+		if (!SCRATCH_NAME.test(name)) throw new Error("Unexpected scratch name.");
+		const url = new URL(testDatabaseUrl());
+		url.pathname = `/${name}`;
+		scratchUrl = url.href;
+		// Recorded before CREATE so an ambiguous failure is still cleaned up; the random
+		// name cannot belong to anyone else, and no other name is ever dropped.
+		createdByThisRun.add(name);
+		await withOwnedServer((owned) =>
+			owned.execute(sql.raw(`CREATE DATABASE ${name}`)),
+		);
+		before0006 = await migrationsUpTo0005();
+		await runMigrations(scratchUrl, before0006);
+		client = new SQL(scratchUrl, { max: 1 });
+	} catch (error) {
+		await cleanUp();
+		throw error;
+	}
 });
 
-afterEach(async () => {
-	await client?.close();
-	await rm(before0006, { recursive: true, force: true });
-	await withOwnedServer((owned) =>
-		owned.execute(sql.raw(`DROP DATABASE IF EXISTS ${SCRATCH} WITH (FORCE)`)),
-	);
-});
+afterEach(cleanUp);
+afterAll(cleanUp);
 
 const appliedMigrations = async () =>
 	Number(
