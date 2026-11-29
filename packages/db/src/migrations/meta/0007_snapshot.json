@@ -1,6 +1,6 @@
 {
   "id": "40ba50e5-fe3c-40e2-b5e5-502a05760401",
-  "prevId": "e3f14c55-8ef1-4182-b515-e73f3ba1fb17",
+  "prevId": "b5726772-fab1-4eac-9f4a-8aa5c4c753dd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -81,7 +81,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "accounts_owner_name_lower_unique": {
+          "name": "accounts_owner_name_lower_unique",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "accounts_owner_id_users_id_fk": {
           "name": "accounts_owner_id_users_id_fk",
@@ -121,6 +143,10 @@
         "accounts_opening_amount_nonnegative": {
           "name": "accounts_opening_amount_nonnegative",
           "value": "\"accounts\".\"opening_amount_satang\" >= 0"
+        },
+        "accounts_name_valid": {
+          "name": "accounts_name_valid",
+          "value": "char_length(\"accounts\".\"name\") BETWEEN 1 AND 80 AND \"accounts\".\"name\" = btrim(\"accounts\".\"name\")"
         },
         "accounts_currency_thb": {
           "name": "accounts_currency_thb",

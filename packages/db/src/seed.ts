@@ -88,9 +88,9 @@ export async function seedStarterAccounts(
 						openingDate: bangkokToday(),
 					})),
 				)
-				.onConflictDoNothing({
-					target: [schema.accounts.ownerId, schema.accounts.key],
-				})
+				// Any unique conflict is skipped: the owner/key one, and (Sprint 2 F-03, D-09)
+				// a starter name the owner already uses for another account in any case.
+				.onConflictDoNothing()
 				.returning({ id: schema.accounts.id });
 			inserted += rows.length;
 		}

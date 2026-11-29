@@ -77,7 +77,7 @@ type TransactionRow = typeof txns.$inferSelect;
 type LineRow = typeof lines.$inferSelect;
 
 /** Every account and transaction of one owner; scoped before any calculation. */
-async function loadLedger(q: Query, ownerId: string) {
+export async function loadLedger(q: Query, ownerId: string) {
 	const accountRows = await q
 		.select()
 		.from(accounts)
@@ -139,7 +139,7 @@ const transactionDto = (t: TransactionRow & { lines: LineRow[] }) => ({
 	})),
 });
 
-function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
+export function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 	const balances = deriveBalances(
 		ledger.accounts,
 		ledger.transactions.map(asLedger),
@@ -321,6 +321,16 @@ export async function validateTransaction(
 			`A payment from this account cannot exceed THB ${formatAmount(primary.paymentLimitSatang)}.`,
 		);
 
+	// Sprint 2 F-03: a balance-bearing account without an opening date is not
+	// initialized and cannot be used until its opening state is saved.
+	const uninitialized = locked.find(
+		(a) => isBalanceAccount(a.type) && a.openingDate === null,
+	);
+	if (uninitialized)
+		throw ruleRejection(
+			"INVALID_DATE",
+			`Set the opening amount and date of "${uninitialized.name}" before using it in a transaction.`,
+		);
 	if (input.date > bangkokToday())
 		throw ruleRejection("INVALID_DATE", "The date cannot be later than today.");
 	if (
