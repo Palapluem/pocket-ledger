@@ -695,6 +695,26 @@ describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transacti
 		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
 	});
 
+	test("create and rename account responses read one version (TEST-F07-17)", async () => {
+		const a = f.accounts.userA;
+		type Dto = { name: string; balance: string };
+		const renamed = (await interleave(() =>
+			f.send("PATCH", `/api/accounts/${a["Credit card"]}`, {
+				body: { name: "Visa card" },
+				cookie: alice,
+			}),
+		)) as Dto;
+		expect(renamed.name).toBe("Visa card");
+		expect(["700.00", "1000.00"]).toContain(renamed.balance);
+		const dining = (await interleave(() =>
+			f.send("PATCH", `/api/accounts/${a.Dining}`, {
+				body: { name: "Eating out" },
+				cookie: alice,
+			}),
+		)) as Dto;
+		expect(["900.00", "700.00"]).toContain(dining.balance);
+	});
+
 	test("the category summary returns one version (TEST-F07-16)", async () => {
 		const body = (await interleave(() =>
 			f.send("GET", "/api/summary/categories?from=2026-11-01&to=2026-11-30", {
