@@ -14,3 +14,30 @@ Keep the original Sprint 1 and Sprint 2 releases identifiable. Record the actual
 Do not create a new PR merely to record a preceding merge SHA. Final merge identity can be read from the release PR and CI/deployment metadata and cited directly in the course report. Assemble related release documentation in the release change; keep evidence of any post-merge main run in its immutable run/artifact record.
 
 Preserve contract revisions, implementation history and CI runs. Main source commit, image digest and running revision identify different things; a database migration is not reverted simply by rolling back an app image.
+
+## Sprint 2 post-deployment check (`scripts/live-check-s2.ts`)
+
+A synthetic check of the Sprint 2 features (F-03 accounts, F-04/F-05 flows, F-06 filters and category summaries, F-07 in-place correction) against a deployed service. It uses only HTTP and works for any base URL. Issue #68.
+
+Credentials are synthetic accounts taken from environment variables only. They are never printed, logged or written to the receipt. Set these variables (values come from the private course handoff, never from Git):
+
+| Variable | Account |
+| --- | --- |
+| `S2_LIVE_USER_A_EMAIL`, `S2_LIVE_USER_A_PASSWORD` | User A, owner of the synthetic dataset |
+| `S2_LIVE_USER_B_EMAIL`, `S2_LIVE_USER_B_PASSWORD` | User B, used for the ownership checks |
+| `S2_LIVE_ADMIN_EMAIL`, `S2_LIVE_ADMIN_PASSWORD` | Administrator, used for the `403` checks |
+
+```bash
+bun scripts/live-check-s2.ts record <outDir> --base <url>                  # creates the dataset and checks it
+bun scripts/live-check-s2.ts verify <outDir> --base <url> [--commit <sha>] # read-only; run after a restart or redeploy
+bun scripts/live-check-s2.ts f08 <outDir> --base <url>                     # F-08 favourite and duplicate (after #66 is deployed)
+```
+
+- Each check prints `PASS` or `FAIL` with an id (`S2-LC-...`) and a final `RESULT:` line. The exit code is `0` when every check passed, `1` on a failure or an early stop, `2` for a usage error or a missing variable.
+- `record` creates six accounts named `S2 check <runId> <label>`, eight transactions with memos `S2 check <runId> tN` and one in-place correction. Expected balances are written out in the script, independent of the server. Unrelated data of User A is not touched.
+- The receipt `<outDir>/s2-record.json` is created exclusively (`O_EXCL`) before the first write and updated after each created record. While any receipt exists, `record` refuses to run and writes nothing, so neither a rerun nor two concurrent runs can duplicate data (the loser stops with "already exists"). Resolve an `incomplete` receipt by inspecting the records named `S2 check <runId> ...`; remove the receipt by hand only after confirming that nothing it names can still commit. Only a fully passing run becomes `complete`, the baseline for `verify`.
+- `f08` is skipped (`RESULT: SKIPPED`, exit `0`) while `GET /api/favourites` returns `404`. When it runs it first creates `<outDir>/s2-f08.json` exclusively, then creates one duplicate transaction dated on the current Bangkok date; a rerun or concurrent run is refused. The receipt stores that date. A later `verify` includes the duplicate in the category totals of its own date: added to the dataset's salary line when it is the record date, otherwise checked as a separate line on the duplicate's date, so running `f08` on a later day still verifies.
+- `S2_LIVE_RECORD_DATE` (`YYYY-MM-DD`, not after today) dates the `record` dataset on an earlier day. It exists only to test the next-day `f08` case locally; do not set it in production.
+- Logs are appended to `<outDir>/s2-<command>-log.txt`.
+
+Keep the output directory outside the repository or in an ignored path; it contains the synthetic dataset ids but no credentials.
