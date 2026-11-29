@@ -300,7 +300,7 @@ const createExclusive = (file: string, value: unknown) => {
 	}
 };
 /** Best-effort description of an existing receipt (it may still be being written). */
-const describe = (file: string) => {
+const receiptState = (file: string) => {
 	try {
 		const r = JSON.parse(readFileSync(file, "utf8")) as {
 			status?: string;
@@ -420,7 +420,7 @@ async function record() {
 	// run is refused here, before it sends any request that writes.
 	if (!createExclusive(recordFile, receipt))
 		throw new Stop(
-			`${recordFile} already exists (${describe(recordFile)}). No data was written. The synthetic accounts and transactions of that run are named "S2 check <runId> ..."; inspect them there instead of rerunning. Remove the receipt by hand only after confirming that nothing it names can still commit.`,
+			`${recordFile} already exists (${receiptState(recordFile)}). No data was written. The synthetic accounts and transactions of that run are named "S2 check <runId> ..."; inspect them there instead of rerunning. Remove the receipt by hand only after confirming that nothing it names can still commit.`,
 		);
 	note(`receipt pending, run ${runId}, date ${today}`);
 	const save = () => write(recordFile, { ...receipt, status: "incomplete" });
@@ -1032,7 +1032,7 @@ async function f08() {
 	};
 	if (!createExclusive(f08File, file))
 		throw new Stop(
-			`${f08File} already exists (${describe(f08File)}). The duplicate was not created again.`,
+			`${f08File} already exists (${receiptState(f08File)}). The duplicate was not created again.`,
 		);
 	const ids = r.accounts;
 	const wantBefore = (await A.get<Tx>(`/api/transactions/${t1}`)).body;
