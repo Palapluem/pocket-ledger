@@ -47,6 +47,8 @@ export type Transaction = {
 	total: string;
 	memo: string | null;
 	createdAt: string;
+	/** F-07 (D-09): when the transaction was last corrected; null if never. */
+	correctedAt?: string | null;
 	allocations: TransactionAllocation[];
 };
 
@@ -65,6 +67,37 @@ export type Summary = {
 	income: string;
 	expense: string;
 	accounts: Account[];
+};
+
+/** Sprint 2 F-06 history filter; empty values are omitted from the query. */
+export type HistoryFilter = {
+	from?: string;
+	to?: string;
+	accountId?: string;
+	form?: TransactionForm | "";
+	q?: string;
+};
+
+export type CategoryTotal = {
+	accountId: string;
+	name: string;
+	total: string;
+	lines: number;
+};
+
+export type CategorySummary = {
+	from: string;
+	to: string;
+	income: { total: string; accounts: CategoryTotal[] };
+	expense: { total: string; accounts: CategoryTotal[] };
+};
+
+const queryString = (values: Record<string, string | undefined>) => {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(values))
+		if (value?.trim()) params.set(key, value);
+	const text = params.toString();
+	return text ? `?${text}` : "";
 };
 
 /** The request may or may not have been saved (network failure or timeout). */
@@ -103,10 +136,21 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 	return body as T;
 }
 
-async function createTransaction(input: NewTransaction): Promise<Transaction> {
+/** F-07: replaces one owned transaction in place; never retried automatically. */
+const correctTransaction = (id: string, input: NewTransaction) =>
+	submitTransaction(`/api/transactions/${id}`, "PUT", input);
+
+const createTransaction = (input: NewTransaction) =>
+	submitTransaction("/api/transactions", "POST", input);
+
+async function submitTransaction(
+	path: string,
+	method: "POST" | "PUT",
+	input: NewTransaction,
+): Promise<Transaction> {
 	try {
-		return await request<Transaction>("/api/transactions", {
-			method: "POST",
+		return await request<Transaction>(path, {
+			method,
 			body: JSON.stringify(input),
 			signal: AbortSignal.timeout(15_000),
 		});
@@ -149,15 +193,33 @@ export const api = {
 			method: "PUT",
 			body: JSON.stringify({ amount, date }),
 		}),
+	/** Sprint 2 F-03: create an owned account of any of the five types. */
+	createAccount: (name: string, type: AccountType) =>
+		request<Account>("/api/accounts", {
+			method: "POST",
+			body: JSON.stringify({ name, type }),
+		}),
+	/** Sprint 2 F-03: rename an owned account; nothing else can change. */
+	renameAccount: (id: string, name: string) =>
+		request<Account>(`/api/accounts/${id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ name }),
+		}),
 	updatePaymentLimit: (id: string, paymentLimit: string | null) =>
 		request<Account>(`/api/accounts/${id}/payment-limit`, {
 			method: "PUT",
 			body: JSON.stringify({ paymentLimit }),
 		}),
-	transactions: () => request<Transaction[]>("/api/transactions"),
+	transactions: (filter: HistoryFilter = {}) =>
+		request<Transaction[]>(`/api/transactions${queryString(filter)}`),
+	categorySummary: (from: string, to: string) =>
+		request<CategorySummary>(
+			`/api/summary/categories${queryString({ from, to })}`,
+		),
 	getTransaction: (id: string) =>
 		request<Transaction>(`/api/transactions/${id}`),
 	summary: () => request<Summary>("/api/summary"),
 	createTransaction,
+	correctTransaction,
 	health: () => request<{ status: string; commit: string }>("/api/health"),
 };

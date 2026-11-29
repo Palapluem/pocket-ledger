@@ -8,6 +8,7 @@ import {
 	api,
 	type Summary,
 	type Transaction,
+	type TransactionForm,
 	UncertainOutcome,
 } from "./api";
 
@@ -170,31 +171,65 @@ const PAYMENT_LINE_TYPES: AccountType[] = [
 	"CASH",
 ];
 
+/** RECEIVE allocation types allowed by the System SDS effect matrix. */
+const RECEIVE_LINE_TYPES: AccountType[] = [
+	"INCOME",
+	"LOAN_GIVEN",
+	"LOAN_TAKEN",
+	"CASH",
+];
+
 type Line = { key: number; accountId: string; amount: string };
 
+/** Saved values used to prefill the form (F-07 correction). */
+export type TransactionDraft = {
+	form: TransactionForm;
+	primaryAccountId: string;
+	date: string;
+	total: string;
+	memo: string | null;
+	allocations: { accountId: string; amount: string }[];
+};
+
+/**
+ * The shared transaction form. Without `correcting` it records a new PAYMENT (Sprint 1).
+ * With `correcting` (F-07, D-09) it is prefilled from the saved transaction, keeps its
+ * form, and saves through PUT /api/transactions/:id.
+ */
 export function PaymentForm(props: {
 	accounts: Account[];
 	onSaved: () => Promise<void>;
+	correcting?: { id: string; draft: TransactionDraft };
 }) {
-	const { accounts, onSaved } = props;
-	const primaries = accounts.filter(
-		(a) => a.type === "CASH" || a.type === "LOAN_TAKEN",
+	const { accounts, onSaved, correcting } = props;
+	const initial = correcting?.draft;
+	const form: TransactionForm = initial?.form ?? "PAYMENT";
+	const primaries = accounts.filter((a) =>
+		form === "RECEIVE"
+			? a.type === "CASH"
+			: a.type === "CASH" || a.type === "LOAN_TAKEN",
 	);
-	const [primaryAccountId, setPrimary] = useState(primaries[0]?.id ?? "");
-	const [date, setDate] = useState(bangkokToday());
-	const [total, setTotal] = useState("");
-	const [memo, setMemo] = useState("");
-	const nextKey = useRef(1);
-	const [lines, setLines] = useState<Line[]>([
-		{ key: 0, accountId: "", amount: "" },
-	]);
+	const [primaryAccountId, setPrimary] = useState(
+		initial?.primaryAccountId ?? primaries[0]?.id ?? "",
+	);
+	const [date, setDate] = useState(initial?.date ?? bangkokToday());
+	const [total, setTotal] = useState(initial?.total ?? "");
+	const [memo, setMemo] = useState(initial?.memo ?? "");
+	const nextKey = useRef(initial?.allocations.length || 1);
+	const [lines, setLines] = useState<Line[]>(
+		initial?.allocations.length
+			? initial.allocations.map((l, key) => ({ key, ...l }))
+			: [{ key: 0, accountId: "", amount: "" }],
+	);
 	const [error, setError] = useState<string>();
 	const [pending, setPending] = useState(false);
 	// Blocks a second activation synchronously, before React re-renders the button.
 	const inFlight = useRef(false);
 
+	const lineTypes =
+		form === "RECEIVE" ? RECEIVE_LINE_TYPES : PAYMENT_LINE_TYPES;
 	const lineChoices = accounts.filter(
-		(a) => PAYMENT_LINE_TYPES.includes(a.type) && a.id !== primaryAccountId,
+		(a) => lineTypes.includes(a.type) && a.id !== primaryAccountId,
 	);
 	const totalMinor = toSatang(total);
 	const allocated = lines.reduce((s, l) => s + (toSatang(l.amount) ?? 0n), 0n);
@@ -209,8 +244,8 @@ export function PaymentForm(props: {
 		setPending(true);
 		setError(undefined);
 		try {
-			await api.createTransaction({
-				form: "PAYMENT",
+			const body = {
+				form,
 				primaryAccountId,
 				date,
 				total: total.trim(),
@@ -219,7 +254,9 @@ export function PaymentForm(props: {
 					accountId: l.accountId,
 					amount: l.amount.trim(),
 				})),
-			});
+			};
+			if (correcting) await api.correctTransaction(correcting.id, body);
+			else await api.createTransaction(body);
 			await onSaved();
 		} catch (e) {
 			if (e instanceof UncertainOutcome)
@@ -242,9 +279,20 @@ export function PaymentForm(props: {
 			aria-labelledby="payment-title"
 			className="card wide"
 		>
-			<h1 id="payment-title">Make a payment or record a charge</h1>
+			<h1 id="payment-title">
+				{correcting
+					? "Correct this transaction"
+					: "Make a payment or record a charge"}
+			</h1>
+			{correcting && (
+				<p className="muted">
+					{form === "RECEIVE" ? "Receive money" : "Payment or charge"}. The
+					transaction type cannot change; every rule is checked again when you
+					save.
+				</p>
+			)}
 			<label>
-				Pay from or charge to
+				{form === "RECEIVE" ? "Receive into" : "Pay from or charge to"}
 				<select
 					value={primaryAccountId}
 					onChange={(e) => setPrimary(e.target.value)}
@@ -354,7 +402,7 @@ export function PaymentForm(props: {
 			)}
 			<div className="row">
 				<button type="submit" disabled={pending}>
-					{pending ? "Saving…" : "Save"}
+					{pending ? "Saving…" : correcting ? "Save correction" : "Save"}
 				</button>
 				<Link to="/overview">Cancel</Link>
 			</div>
