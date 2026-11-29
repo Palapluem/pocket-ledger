@@ -34,13 +34,11 @@ const recordCharge = async (page: Page, total: string) => {
 
 /** Opens the history page and returns the saved charges with totals aTotal (A) and bTotal (B). */
 const openHistory = async (page: Page, aTotal: string, bTotal: string) => {
-	const listed = page.waitForResponse(
-		(r) =>
-			new URL(r.url()).pathname === "/api/transactions" &&
-			r.request().method() === "GET",
-	);
 	await page.goto("/transactions");
-	const rows = (await (await listed).json()) as Row[];
+	// Read the saved list directly: a navigation can evict the page's own response body.
+	const rows = (await (
+		await page.request.get("/api/transactions")
+	).json()) as Row[];
 	const a = rows.find((r) => r.total === aTotal);
 	const b = rows.find((r) => r.total === bTotal);
 	if (!a || !b) throw new Error("The fixture charges are not listed.");
