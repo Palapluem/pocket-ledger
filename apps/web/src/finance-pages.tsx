@@ -620,10 +620,17 @@ export function TransactionHistoryPage() {
 	const [loadingId, setLoadingId] = useState<string>();
 	const [error, setError] = useState<string>();
 	const [filtered, setFiltered] = useState(false);
+	// Incremented by every filter change and every detail request. A detail
+	// response only applies while its sequence number is still the latest, so a
+	// stale response cannot show a transaction the active filter excludes, and
+	// the newest detail request always wins.
+	const detailSeqRef = useRef(0);
 
 	const applyFilter = async (filter: HistoryFilter) => {
+		detailSeqRef.current += 1;
 		setError(undefined);
 		setSelected(undefined);
+		setLoadingId(undefined);
 		setTransactions([]);
 		setLoading(true);
 		setFiltered(isFiltered(filter));
@@ -661,16 +668,19 @@ export function TransactionHistoryPage() {
 	}, []);
 
 	const viewDetail = async (transactionId: string) => {
+		const seq = ++detailSeqRef.current;
 		setError(undefined);
 		setLoadingId(transactionId);
 		try {
-			setSelected(await api.getTransaction(transactionId));
+			const detail = await api.getTransaction(transactionId);
+			if (seq === detailSeqRef.current) setSelected(detail);
 		} catch (e) {
-			setError(
-				errorMessage(e, "The saved transaction detail could not be loaded."),
-			);
+			if (seq === detailSeqRef.current)
+				setError(
+					errorMessage(e, "The saved transaction detail could not be loaded."),
+				);
 		} finally {
-			setLoadingId(undefined);
+			if (seq === detailSeqRef.current) setLoadingId(undefined);
 		}
 	};
 
