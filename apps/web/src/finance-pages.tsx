@@ -838,6 +838,25 @@ export function TransactionHistoryPage() {
 	// sequence (see toggleFavourite).
 	const detailSeqRef = useRef(0);
 
+	// Latest row refresh per transaction; an older refresh must not replace a newer one.
+	// A refresh is also dropped if a list read started after it, which is newer than it.
+	const rowSeqRef = useRef(new Map<string, number>());
+	const listEpochRef = useRef(0);
+	const refreshRow = async (id: string) => {
+		const seq = (rowSeqRef.current.get(id) ?? 0) + 1;
+		rowSeqRef.current.set(id, seq);
+		const epoch = listEpochRef.current;
+		try {
+			const fresh = await api.getTransaction(id);
+			if (rowSeqRef.current.get(id) === seq && listEpochRef.current === epoch)
+				setTransactions((current) =>
+					current.map((row) => (row.id === id ? fresh : row)),
+				);
+		} catch {
+			// The row stays as the newer read left it; the next load corrects it.
+		}
+	};
+
 	const toggleFavourite = async (transaction: Transaction) => {
 		setError(undefined);
 		setFavouriteSaving(true);
@@ -849,20 +868,28 @@ export function TransactionHistoryPage() {
 				transaction.id,
 				!transaction.favouritedAt,
 			);
-			setTransactions((current) =>
-				current.map((row) => (row.id === updated.id ? updated : row)),
-			);
+			const newest = detailSeqRef.current === startSeq;
+			if (newest) {
+				// No detail or list read was issued since this update started, so the response
+				// is the newest state of the transaction: show it in the list.
+				setTransactions((current) =>
+					current.map((row) => (row.id === updated.id ? updated : row)),
+				);
+			} else {
+				// A newer read was issued meanwhile. It may already show a correction this
+				// response predates, so the response must not replace the row. A read issued
+				// now follows the commit; it carries every field and replaces the row.
+				void refreshRow(updated.id);
+			}
 			if (selectedIdRef.current === updated.id) {
-				if (detailSeqRef.current === startSeq) {
+				if (newest) {
 					// Newest state: show it and invalidate older pending detail reads.
 					detailSeqRef.current += 1;
 					setLoadingId(undefined);
 					setSelected(updated);
 				} else {
-					// A newer detail read was issued after this update started. It may have read
-					// before the update committed, and this response may predate a correction it
-					// saw, so neither alone is trusted. A read issued now follows the commit and
-					// is the latest request, so it wins and carries every field.
+					// The same reasoning for the detail: a read issued now is the latest request,
+					// so it wins and carries every field.
 					void viewDetail(updated.id);
 				}
 			}
@@ -876,6 +903,7 @@ export function TransactionHistoryPage() {
 
 	const applyFilter = async (filter: HistoryFilter) => {
 		detailSeqRef.current += 1;
+		listEpochRef.current += 1;
 		selectedIdRef.current = undefined;
 		setError(undefined);
 		setSelected(undefined);
