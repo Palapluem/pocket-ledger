@@ -613,16 +613,25 @@ export function TransactionHistoryPage() {
 	const [loadingId, setLoadingId] = useState<string>();
 	const [error, setError] = useState<string>();
 	const [favouriteSaving, setFavouriteSaving] = useState(false);
+	// The transaction the User most recently chose to view. A response that arrives after the
+	// User has moved on must not replace the detail, or Correct/Duplicate would target it.
+	const selectedIdRef = useRef<string>(undefined);
 
 	const toggleFavourite = async (transaction: Transaction) => {
 		setError(undefined);
 		setFavouriteSaving(true);
 		try {
-			setSelected(
-				await api.setFavourite(transaction.id, !transaction.favouritedAt),
+			const updated = await api.setFavourite(
+				transaction.id,
+				!transaction.favouritedAt,
 			);
+			setTransactions((current) =>
+				current.map((row) => (row.id === updated.id ? updated : row)),
+			);
+			if (selectedIdRef.current === updated.id) setSelected(updated);
 		} catch (e) {
-			setError(errorMessage(e, "The favourite could not be updated."));
+			if (selectedIdRef.current === transaction.id)
+				setError(errorMessage(e, "The favourite could not be updated."));
 		} finally {
 			setFavouriteSaving(false);
 		}
@@ -655,14 +664,19 @@ export function TransactionHistoryPage() {
 	const viewDetail = async (transactionId: string) => {
 		setError(undefined);
 		setLoadingId(transactionId);
+		selectedIdRef.current = transactionId;
 		try {
-			setSelected(await api.getTransaction(transactionId));
+			const detail = await api.getTransaction(transactionId);
+			if (selectedIdRef.current === transactionId) setSelected(detail);
 		} catch (e) {
-			setError(
-				errorMessage(e, "The saved transaction detail could not be loaded."),
-			);
+			if (selectedIdRef.current === transactionId)
+				setError(
+					errorMessage(e, "The saved transaction detail could not be loaded."),
+				);
 		} finally {
-			setLoadingId(undefined);
+			setLoadingId((current) =>
+				current === transactionId ? undefined : current,
+			);
 		}
 	};
 
