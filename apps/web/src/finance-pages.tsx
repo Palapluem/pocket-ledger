@@ -760,6 +760,12 @@ export function TransactionHistoryPage() {
 						>
 							Correct this transaction
 						</Link>
+						<Link
+							to="/transactions/$transactionId/duplicate"
+							params={{ transactionId: selected.id }}
+						>
+							Duplicate as new transaction
+						</Link>
 					</div>
 				</article>
 			)}
