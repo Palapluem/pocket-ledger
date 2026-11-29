@@ -1,19 +1,20 @@
 # Sprint 3 feature engineering contracts
 
-Draft 0.1, 29 November 2026. Issue #65; branch `feature/s3-f08-duplicate` (built on `feature/s2-f07-correction`, PR #64, because the duplicate reuses the F-07 transaction form and the shared validation). Implementer Natthawat; reviewer Wisit (Palapluem). This revision is written before any Sprint 3 test or code.
+Draft 0.2, 29 November 2026. Revision 0.2 moves F-08 favourites to in progress (implementation on this branch) before its tests are written. Draft 0.1, 29 November 2026. Issue #65; branch `feature/s3-f08-duplicate` (built on `feature/s2-f07-correction`, PR #64, because the duplicate reuses the F-07 transaction form and the shared validation). Implementer Natthawat; reviewer Wisit (Palapluem). This revision is written before any Sprint 3 test or code.
 
 Sprint 3 goal (`docs/sprints/plan.md`): implement F-08 favourites and editable duplication, finish reports, reconcile UAT, regression, usability and release debt. Meaningful tested progress is due on 29 November 2026; the complete verified product is due at Final Delivery, 13 December 2026.
 
 | Feature | Status in this revision |
 | --- | --- |
 | F-08 editable duplicate (FR-12) | **In progress**: this branch implements and tests it |
-| F-08 favourites (FR-11) | **Planned**: interface below; not implemented in this revision (migration number 0010 reserved) |
+| F-08 favourites (FR-11) | **In progress** from revision 0.2: implemented on this branch with the proposed flag model; the data-model choice still needs Wisit's confirmation in review (migration 0010) |
 | F-06 report polish (Sprint 3 part) | **Planned**: interface below; depends on the Sprint 2 F-06 history filter and category summary |
 | UAT reconciliation, regression, usability and release debt | **Planned**: process items in the DoD; no product interface |
 
 | Revision | Reason | Approval and implementation impact |
 | --- | --- | --- |
 | 0.1, 29 November 2026 | First Sprint 3 contract: F-08 duplicate (in progress), F-08 favourites and report polish (planned), AC, STS and DoD | Pre-code revision. No result is claimed. Duplicate tests are written next (red), then the implementation |
+| 0.2, 29 November 2026 | Start F-08 favourites with the proposed flag model; add the precise error order and STS rows | Pre-code revision for favourites. If Wisit prefers a separate template record, the favourites part of this branch is revised before merge |
 
 ## Decision basis
 
@@ -40,11 +41,11 @@ UI: route `/transactions/:id/duplicate`, reusing the shared transaction form (th
 | AC-F08-03 | Only the owner can read the original to duplicate it: another User and unknown IDs get `404`, an Administrator `403`, anonymous `401` | BR-01/02; NFR-01 | TEST-F08-03 |
 | AC-F08-04 | In the browser, Duplicate as new transaction opens the form prefilled with the original's primary account, lines, total and memo, dated today; the User edits and saves a new transaction; history shows both entries and the original keeps its values; an invalid edit shows the server message and adds nothing | FR-12; NFR-02 | TEST-F08-04 |
 
-## F-08 Favourites (FR-11) — planned
+## F-08 Favourites (FR-11) — in progress
 
 User goal: keep frequently repeated transactions one click away and start a new entry from one.
 
-Proposed interface (**open**: confirm "favourite is a flag on a saved transaction" with Wisit before implementation; the alternative, a separate template record, would change the data model below):
+Interface (**open for confirmation**: "a favourite is a flag on a saved transaction" is proposed by Natthawat and implemented on this branch; Wisit confirms it in review. The alternative, a separate template record, would change the data model below. Favourites change no money, date or ownership rule, so no D-03/D-04/D-08 decision is affected):
 
 - Data: migration `0010_transaction_favourite.sql` adds nullable `transactions.favourited_at timestamp`. `NULL` means not a favourite. The value is the time it was marked. Favouriting changes no financial value and no balance.
 - API (User only; 401 anonymous, 403 Administrator, 404 for another User's, unknown or non-UUID ID):
@@ -53,6 +54,7 @@ Proposed interface (**open**: confirm "favourite is a flag on a saved transactio
   - `GET /api/favourites` lists the owner's favourites, most recently marked first, as transaction DTOs.
   - The transaction DTO gains `favouritedAt: string | null`.
   - A correction (F-07) keeps the favourite flag; the favourite always shows the current corrected values.
+  - Error order for the PUT and DELETE: 401, 403, then 404 (`Transaction not found.`) for a non-UUID, unknown or foreign ID. No request body is read.
 - UI: a **Mark as favourite / Remove from favourites** toggle on the history detail; a **Favourites** page linked from the financial navigation, with an empty state; each favourite has **Start new entry**, which opens the editable duplicate form above (today's date; saved by POST).
 
 | AC | Observable expected outcome | Requirements | STS |
@@ -89,7 +91,10 @@ Fixture: the Sprint 1 independent fixture (`apps/server/tests/finance-helpers.ts
 | TEST-F08-02 / AC-F08-02 / I; same file | Set the card limit to 1,000.00, then POST an unchanged duplicate of the 1,200.00 charge (`PAYMENT_LIMIT_EXCEEDED`); duplicate a 25,000.00 Bank payment twice (second `INSUFFICIENT_BALANCE`); a duplicate with 700 + 400 (`ALLOCATION_MISMATCH`); a duplicate dated 2026-10-31 (`INVALID_DATE`) | Each rejection writes nothing and leaves the original unchanged | In progress |
 | TEST-F08-03 / AC-F08-03 / I; same file | User B, Administrator and anonymous read A's charge to duplicate it; unknown UUID | 404 / 403 / 401 / 404; no A values disclosed | In progress |
 | TEST-F08-04 / AC-F08-04 / E; `e2e/sprint-3/duplicate.spec.ts` | Dedicated E2E User records a 1,200.00 card charge (700/500) with memo; History → View → Duplicate as new transaction; checks prefilled values and today's date; changes to 1,000.00 = 700.00 + 300.00; saves; then tries an invalid duplicate (700 + 400 against 1,200) | Card 2,200.00, Dining 1,400.00, Groceries 800.00, two history entries, original detail still 1,200.00; invalid attempt shows the mismatch alert and history still has two entries | In progress |
-| TEST-F08-11 to TEST-F08-14 / AC-F08-11 to AC-F08-14 / I+E; `apps/server/tests/favourites.api.test.ts`, `e2e/sprint-3/favourites.spec.ts` | As in the AC table | As in the AC table | Planned; NOT WRITTEN |
+| TEST-F08-11 / AC-F08-11 / I; `apps/server/tests/favourites.api.test.ts` | Mark the charge twice, read it, unmark it twice; compare balances and summary before and after | `favouritedAt` set and unchanged by the second mark; null after unmark; balances and summary identical throughout; `favourited_at` column set/cleared in the database | In progress |
+| TEST-F08-12 / AC-F08-12 / I; same file | Mark the salary, then the charge; User B marks their own charge; correct A's charge to 1,500.00 | A's list is [charge, salary] (newest marked first) and shows total 1,500.00; B's list holds only B's charge; an empty list is `[]` | In progress |
+| TEST-F08-13 / AC-F08-13 / I; same file | Anonymous, Administrator, User B on A's charge, unknown UUID and `not-a-uuid`, for PUT, DELETE and `GET /api/favourites` | 401 / 403 / 404 with `Transaction not found.`; A's flag unchanged | In progress |
+| TEST-F08-14 / AC-F08-14 / E; `e2e/sprint-3/favourites.spec.ts` | Dedicated E2E User records a charge; History → View → Mark as favourite; Favourites page → Start new entry → Save new transaction; then Remove from favourites | Favourites lists the charge; the new entry appears in history (two entries) while the favourite remains one; after removal the Favourites page shows its empty state | In progress |
 | TEST-S3-R-01 to TEST-S3-R-04 / AC-S3-R-01 to AC-S3-R-04 / I+E; `apps/server/tests/reports.api.test.ts`, `e2e/sprint-3/report.spec.ts` | As in the AC table | As in the AC table | Planned; NOT WRITTEN |
 
 Red-before-green note for the duplicate: the duplicate adds no server code; it saves through the existing POST. TEST-F08-01 to TEST-F08-03 therefore guard existing server behavior and are expected to **pass** on the red commit; they are written first so the duplicate's server-side guarantees are fixed before the UI. The red evidence for the new behavior is TEST-F08-04, which must fail on the red commit because the Duplicate action does not exist.
