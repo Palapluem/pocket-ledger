@@ -69,6 +69,27 @@ const hold = async (page: Page, method: string, pathname: string) => {
 	return () => release();
 };
 
+/**
+ * Lets requests with this method and path reach the server at once but holds their responses
+ * until release() is called, so the page receives what the server read at request time.
+ */
+const holdResponse = async (page: Page, method: string, pathname: string) => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route(
+		(url) => url.pathname === pathname,
+		async (route) => {
+			if (route.request().method() !== method) return route.fallback();
+			const response = await route.fetch();
+			await gate;
+			await route.fulfill({ response });
+		},
+	);
+	return () => release();
+};
+
 /** Waits until the page has read a released response body and rendered at least twice. */
 const settle = async (page: Page, response: Response) => {
 	await response.finished();
@@ -170,5 +191,50 @@ test.describe("TEST-F08-15 / AC-F08-15 delayed responses keep the current select
 		await expect(
 			detail.getByRole("link", { name: "Correct this transaction" }),
 		).toHaveAttribute("href", `/transactions/${b.id}/correct`);
+	});
+
+	test("TEST-F08-18 an older detail response for A does not overwrite A's updated favourite", async ({
+		page,
+	}) => {
+		await recordCharge(page, "270.00");
+		await recordCharge(page, "420.00");
+		const { a } = await openHistory(page, "270.00", "420.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		// Open A once so the favourite button is available, then hold the next detail GET.
+		await viewButton(page, "270.00").click();
+		await expect(detail).toContainText("฿270.00");
+		const release = await holdResponse(
+			page,
+			"GET",
+			`/api/transactions/${a.id}`,
+		);
+		const loadedA = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}` &&
+				r.request().method() === "GET",
+		);
+		await viewButton(page, "270.00").click();
+
+		// While that older GET is pending, mark A as a favourite; the PUT succeeds.
+		const favourited = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}/favourite`,
+		);
+		await detail.getByRole("button", { name: "Mark as favourite" }).click();
+		expect((await favourited).status()).toBe(200);
+		const toggle = detail.getByRole("button", {
+			name: /Mark as favourite|Remove from favourites/,
+		});
+		await expect(toggle).toHaveText("Remove from favourites");
+
+		// The older GET (read before the update) now arrives.
+		release();
+		const responseA = await loadedA;
+		expect(responseA.status()).toBe(200);
+		await settle(page, responseA);
+
+		await expect(detail).toContainText("฿270.00");
+		await expect(toggle).toHaveText("Remove from favourites");
 	});
 });
