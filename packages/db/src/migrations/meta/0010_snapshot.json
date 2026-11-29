@@ -81,7 +81,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "accounts_owner_name_lower_unique": {
+          "name": "accounts_owner_name_lower_unique",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "accounts_owner_id_users_id_fk": {
           "name": "accounts_owner_id_users_id_fk",
@@ -121,6 +143,10 @@
         "accounts_opening_amount_nonnegative": {
           "name": "accounts_opening_amount_nonnegative",
           "value": "\"accounts\".\"opening_amount_satang\" >= 0"
+        },
+        "accounts_name_valid": {
+          "name": "accounts_name_valid",
+          "value": "char_length(\"accounts\".\"name\") BETWEEN 1 AND 80 AND \"accounts\".\"name\" = btrim(\"accounts\".\"name\")"
         },
         "accounts_currency_thb": {
           "name": "accounts_currency_thb",
