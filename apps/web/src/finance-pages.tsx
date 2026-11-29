@@ -666,6 +666,9 @@ export function TransactionHistoryPage() {
 	const toggleFavourite = async (transaction: Transaction) => {
 		setError(undefined);
 		setFavouriteSaving(true);
+		// The sequence when this update started. If it has not moved when the response
+		// arrives, no detail read was issued meanwhile and the response is the newest state.
+		const startSeq = detailSeqRef.current;
 		try {
 			const updated = await api.setFavourite(
 				transaction.id,
@@ -675,9 +678,18 @@ export function TransactionHistoryPage() {
 				current.map((row) => (row.id === updated.id ? updated : row)),
 			);
 			if (selectedIdRef.current === updated.id) {
-				detailSeqRef.current += 1;
-				setLoadingId(undefined);
-				setSelected(updated);
+				if (detailSeqRef.current === startSeq) {
+					// Newest state: show it and invalidate older pending detail reads.
+					detailSeqRef.current += 1;
+					setLoadingId(undefined);
+					setSelected(updated);
+				} else {
+					// A newer detail read was issued after this update started. It may have read
+					// before the update committed, and this response may predate a correction it
+					// saw, so neither alone is trusted. A read issued now follows the commit and
+					// is the latest request, so it wins and carries every field.
+					void viewDetail(updated.id);
+				}
 			}
 		} catch (e) {
 			if (selectedIdRef.current === transaction.id)
