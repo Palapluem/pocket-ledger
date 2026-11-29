@@ -526,7 +526,7 @@ export function financeRoutes(deps: {
 		if (guard.error) return guard.error;
 		const notFound = failure(404, "NOT_FOUND", "Transaction not found.");
 		if (!UUID.test(id)) return notFound;
-		const [row] = await db
+		const [updated] = await db
 			.update(txns)
 			.set({
 				favouritedAt: favourite
@@ -534,14 +534,25 @@ export function financeRoutes(deps: {
 					: null,
 			})
 			.where(and(eq(txns.id, id), eq(txns.ownerId, guard.identity.id)))
-			.returning();
-		if (!row) return notFound;
-		const rowLines = await db
-			.select()
-			.from(lines)
-			.where(eq(lines.transactionId, row.id))
-			.orderBy(asc(lines.position));
-		return json(200, transactionDto({ ...row, lines: rowLines }));
+			.returning({ id: txns.id });
+		if (!updated) return notFound;
+		// The response reads the row and its allocations from one snapshot (F-07 AC-F07-12),
+		// so a correction committing meanwhile cannot mix two versions.
+		const found = await readSnapshot(db, async (q) => {
+			const [row] = await q
+				.select()
+				.from(txns)
+				.where(and(eq(txns.id, id), eq(txns.ownerId, guard.identity.id)));
+			if (!row) return null;
+			const rowLines = await q
+				.select()
+				.from(lines)
+				.where(eq(lines.transactionId, row.id))
+				.orderBy(asc(lines.position));
+			return { ...row, lines: rowLines };
+		});
+		if (!found) return notFound;
+		return json(200, transactionDto(found));
 	};
 
 	return new Elysia()
@@ -869,7 +880,9 @@ export function financeRoutes(deps: {
 		.get("/api/favourites", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			const marked = ledger.transactions
 				.filter((t) => t.favouritedAt !== null)
 				.sort(
