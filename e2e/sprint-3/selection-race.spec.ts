@@ -237,4 +237,78 @@ test.describe("TEST-F08-15 / AC-F08-15 delayed responses keep the current select
 		await expect(detail).toContainText("฿270.00");
 		await expect(toggle).toHaveText("Remove from favourites");
 	});
+
+	test("TEST-F08-19 a delayed favourite response does not replace a newer read of the same transaction", async ({
+		page,
+	}) => {
+		await recordCharge(page, "280.00");
+		await recordCharge(page, "430.00");
+		const { a } = await openHistory(page, "280.00", "430.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		await viewButton(page, "280.00").click();
+		await expect(detail).toContainText("฿280.00");
+
+		// The favourite PUT reaches the server and commits, but its response is held. It carries
+		// A as it was then, with no memo.
+		const release = await holdResponse(
+			page,
+			"PUT",
+			`/api/transactions/${a.id}/favourite`,
+		);
+		const favourited = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}/favourite`,
+		);
+		await detail.getByRole("button", { name: "Mark as favourite" }).click();
+
+		// Meanwhile A is corrected through the API (new memo) and the User opens A again, so a
+		// newer detail read lands with the fresh fields.
+		const current = (await (
+			await page.request.get(`/api/transactions/${a.id}`)
+		).json()) as {
+			form: string;
+			primaryAccountId: string;
+			date: string;
+			total: string;
+			allocations: { accountId: string; amount: string }[];
+		};
+		const corrected = await page.request.put(`/api/transactions/${a.id}`, {
+			headers: { Origin: new URL(page.url()).origin },
+			data: {
+				form: current.form,
+				primaryAccountId: current.primaryAccountId,
+				date: current.date,
+				total: current.total,
+				allocations: current.allocations.map(({ accountId, amount }) => ({
+					accountId,
+					amount,
+				})),
+				memo: "Corrected memo",
+			},
+		});
+		expect(corrected.status()).toBe(200);
+		const reread = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}` &&
+				r.request().method() === "GET",
+		);
+		await viewButton(page, "280.00").click();
+		await settle(page, await reread);
+		await expect(detail).toContainText("Corrected memo");
+
+		// The old favourite response is released after the newer read.
+		release();
+		expect((await favourited).status()).toBe(200);
+		await expect(
+			detail.getByRole("button", { name: /Mark as favourite|Remove from/ }),
+		).toBeEnabled();
+
+		await expect(detail).toContainText("Corrected memo");
+		await expect(
+			detail.getByRole("button", {
+				name: /Mark as favourite|Remove from favourites/,
+			}),
+		).toHaveText("Remove from favourites");
+	});
 });
