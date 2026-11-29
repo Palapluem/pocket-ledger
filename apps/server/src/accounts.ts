@@ -3,7 +3,7 @@ import { type AccountType, schema } from "@pocket-ledger/db";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
 
-import { accountDtos, loadLedger } from "./finance";
+import { accountDtoById } from "./finance";
 
 /**
  * Sprint 2 F-03 account management (Issue #46, D-09): create and rename owned accounts.
@@ -124,13 +124,8 @@ export function accountManagementRoutes(deps: {
 			.limit(1);
 		return rows.length > 0;
 	};
-	const dtoFor = async (ownerId: string, id: string) => {
-		const dto = accountDtos(await loadLedger(db, ownerId)).find(
-			(item) => item.id === id,
-		);
-		if (!dto) throw new Error("account DTO was not produced");
-		return dto;
-	};
+	const dtoFor = (ownerId: string, id: string) =>
+		accountDtoById(db, ownerId, id);
 
 	return new Elysia()
 		.post("/api/accounts", async ({ request }) => {

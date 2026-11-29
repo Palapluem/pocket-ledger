@@ -139,6 +139,19 @@ const transactionDto = (t: TransactionRow & { lines: LineRow[] }) => ({
 	})),
 });
 
+/** One account's response DTO, read from one snapshot (F-07 consistent reads). */
+export async function accountDtoById(
+	db: Database,
+	ownerId: string,
+	id: string,
+) {
+	const dto = accountDtos(
+		await readSnapshot(db, (q) => loadLedger(q, ownerId)),
+	).find((item) => item.id === id);
+	if (!dto) throw new Error("account DTO was not produced");
+	return dto;
+}
+
 export function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 	const balances = deriveBalances(
 		ledger.accounts,
@@ -560,7 +573,7 @@ export function financeRoutes(deps: {
 			const openingDate = input.date;
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -637,19 +650,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const updatedLedger = {
-						...ledger,
-						accounts: ledger.accounts.map((row) =>
-							row.id === updated.id ? updated : row,
-						),
-					};
-					const result = accountDtos(updatedLedger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);
@@ -685,7 +691,7 @@ export function financeRoutes(deps: {
 				return failure(404, "NOT_FOUND", "Account not found.");
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -720,14 +726,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const ledger = await loadLedger(tx, guard.identity.id);
-					const result = accountDtos(ledger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);
