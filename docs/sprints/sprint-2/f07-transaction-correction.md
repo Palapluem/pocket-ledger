@@ -1,10 +1,11 @@
 # Sprint 2 F-07 transaction correction contract
 
-Draft 0.1, 29 November 2026. Issue #60; branch `feature/s2-f07-correction`; implementer Natthawat; reviewer Wisit (Palapluem). **Status: in progress.** This revision is written before any F-07 test or code. It applies decision D-09 (proposed in PR #57; Wisit's confirmation is recorded on that PR) together with D-03, D-04 and D-08. If D-09 changes during review, this contract is revised before the implementation is merged.
+Draft 0.2, 29 November 2026. Issue #60; branch `feature/s2-f07-correction`; implementer Natthawat; reviewer Wisit (Palapluem). **Status: in progress.** This revision is written before any F-07 test or code. It applies decision D-09 together with D-03, D-04 and D-08. D-09 is AGREED: Wisit approved it in his PR #57 review on 29 November 2026 ("I agree to the proposed per-owner case-insensitive account-name rule and in-place transaction correction with atomic revalidation, unchanged ID, unchanged form and no deletion in Sprint 2"). The decision register status is updated by the Sprint 2 integration work.
 
 | Revision | Reason | Approval and implementation impact |
 | --- | --- | --- |
 | 0.1, 29 November 2026 | First F-07 contract: in-place correction under D-09, API, data, UI, AC, STS and DoD | Pre-code revision. No result is claimed. Tests are written next (red), then the implementation |
+| 0.2, 29 November 2026 | PR #64 review (Wisit): reads could combine two versions of a corrected transaction because detail, history, accounts and summary read the transaction rows and allocation rows in separate queries. Adds the consistent-read rule, AC-F07-12 and TEST-F07-12; records D-09 as AGREED | Changes read behavior only; no API shape, data or rule change. TEST-F07-12 is committed and run red before the fix |
 
 ## Requirement and decision basis
 
@@ -47,6 +48,8 @@ Rule semantics for the corrected version:
 
 One database transaction performs, in order: lock the owned transaction row (`FOR UPDATE`); check the form; lock every account referenced by the original and the corrected version (`FOR UPDATE`, ordered by ID, the same order as POST); run the shared validation; update the transaction row; delete the original allocation lines and insert the corrected lines. Two corrections of one transaction serialize on its row. A correction and a POST, or a correction and an opening-balance update, that touch the same account serialize on the account row, so their combined effect cannot make a balance negative. Any rejection or failure rolls back every step.
 
+Consistent reads: every read that builds one response from several queries (transaction detail, transaction history, account list and detail, summary) runs in one read-only `REPEATABLE READ` database transaction, so all its queries see one snapshot. A correction that commits during the read is either wholly visible or wholly invisible: a response never combines the old total or primary account with the new allocations, or the reverse, and balances and income/expense come from the same version as the transactions. Writes keep their row locks under the default isolation; they read the ledger after locking every account they check.
+
 The validation is the same function for POST and PUT; the correction only supplies the transaction to exclude and the extra accounts to lock and check.
 
 ## Data
@@ -75,6 +78,7 @@ Migration ordering note: the F-03 Sprint 2 branch reserves `0006`. Drizzle appli
 | AC-F07-08 | A database failure during the correction (after the lines are replaced) returns `500 INTERNAL_ERROR` and leaves the original transaction and lines exactly as before | BR-07 | TEST-F07-08 |
 | AC-F07-09 | Concurrent writes cannot jointly bypass the balance rule: a correction and a POST that are each valid alone but together overdraw an account leave exactly one applied and a non-negative balance; two concurrent corrections of one transaction leave one complete version with no extra lines | BR-05/07 | TEST-F07-09 |
 | AC-F07-10 | `corrected_at` exists, is `NULL` for a new transaction and is set by a correction; `created_at` does not change | FR-10 | TEST-F07-10 |
+| AC-F07-12 | A read that runs while a correction commits (transaction detail, history, account balances, summary) returns one complete version of the transaction, either the original or the corrected one, never the original total with the corrected allocations; balances and income/expense in the same response match that version | BR-05/07 | TEST-F07-12 |
 | AC-F07-11 | In the browser, the User opens a history entry, chooses Correct this transaction, sees the saved values prefilled, saves a corrected split and sees the corrected balances, one history entry and a "Last corrected" time; an invalid correction shows the server message and the saved values stay unchanged | FR-10; NFR-02 | TEST-F07-11 |
 
 ## Software test specification
@@ -93,13 +97,14 @@ Fixture: the Sprint 1 independent fixture (`apps/server/tests/finance-helpers.ts
 | TEST-F07-08 / AC-F07-08 / I; same file | A database trigger refuses one corrected line (amount 500.01) after the update and the first insert | 500 `INTERNAL_ERROR` with the safe message; original total, lines, `correctedAt` (null) and balances unchanged |
 | TEST-F07-09 / AC-F07-09 / I; same file | Bank opening 10,000.00 only plus payment P 4,000.00 Bank → Dining; concurrently correct P to 8,000.00 and POST 5,000.00 Bank → Groceries. Separately, two concurrent corrections of one charge (Dining 1,200.00 vs Groceries 1,200.00) | Exactly one of the first pair returns 422; Bank is 2,000.00 or 1,000.00, never negative. The second pair: both 200; the charge has exactly one line equal to one of the two versions |
 | TEST-F07-10 / AC-F07-10 / I; same file | Read `corrected_at` and `created_at` directly from the database before and after a correction | `NULL` then non-null; `created_at` equal |
+| TEST-F07-12 / AC-F07-12 / I; `apps/server/tests/correction.api.test.ts` | For each of `GET /api/transactions/:id`, `GET /api/transactions`, `GET /api/accounts` and `GET /api/summary`: a second connection locks `transaction_allocations` (`ACCESS EXCLUSIVE`), the read starts and is observed (in `pg_stat_activity`) waiting at its allocation query after reading the transaction rows; that connection then corrects the charge to 1,500.00 = Dining 900.00 + Groceries 600.00 and commits; the read completes | 200 with one version only. Original: total 1,200.00, lines 700.00/500.00, Credit card 700.00, Dining 700.00, Groceries 500.00, expense 1,200.00. Corrected: total 1,500.00, lines 900.00/600.00, Credit card 1,000.00, Dining 900.00, Groceries 600.00, expense 1,500.00. Bank 29,500.00 and Salary 20,000.00 either way. Red reason before the fix: total 1,200.00 with lines 900.00/600.00 |
 | TEST-F07-11 / AC-F07-11 / E; `e2e/sprint-2/correction.spec.ts` | Dedicated E2E User records a 1,200.00 card charge (700/500); opens history detail; Correct this transaction; checks the prefilled values; saves 1,500.00 = 900.00 + 600.00; checks overview and the history detail's "Last corrected"; then tries 900 + 500 against 1,500 | Card 1,500.00, Dining 900.00, Groceries 600.00, expense 1,500.00, one history entry; the invalid attempt shows the mismatch alert and a reload shows 1,500.00 unchanged |
 
 Red-before-green: every TEST-F07 test is committed and run before the implementation; the expected red reason is the missing route (`404`) or missing column/DTO field, not a test error. The counts are recorded in the PR.
 
 ## Definition of Done (F-07)
 
-- This contract is committed before tests; D-09 confirmation is recorded on PR #57 (or this contract is revised to match).
+- This contract is committed before tests; D-09 is AGREED by Wisit in the PR #57 review.
 - Red TEST-F07 commit and counts recorded; green implementation with `bun run check-types`, `bunx biome check .`, `bun test apps/server`, `bun run build:web` and `bun run test:e2e` passing on the PR head; no existing test weakened or skipped.
 - The validation is shared by POST and PUT (no duplicated rule code).
 - Migration 0007 applies on a clean database and on a database at 0005/0006.
