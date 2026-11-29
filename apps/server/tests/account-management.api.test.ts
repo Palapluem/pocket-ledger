@@ -105,6 +105,9 @@ describe("S2-F03-STS-02 / S2-F03-AC-02 name and type validation", () => {
 		["non-string name", { name: 42, type: "CASH" }, "name"],
 		["missing name", { type: "CASH" }, "name"],
 		["81-character name", { name: "a".repeat(81), type: "CASH" }, "name"],
+		// PostgreSQL text cannot store U+0000 (PR #63 review): a controlled 400, not a 500.
+		["name containing NUL", { name: "Wal\u0000let", type: "CASH" }, "name"],
+		["NUL-only name", { name: "\u0000", type: "CASH" }, "name"],
 		["lower-case type", { name: "Wallet", type: "cash" }, "type"],
 		["unknown type", { name: "Wallet", type: "SAVINGS" }, "type"],
 		["missing type", { name: "Wallet" }, "type"],
@@ -332,6 +335,8 @@ describe("S2-F03-STS-07 / S2-F03-AC-06, S2-F03-AC-07 rename keeps identity and l
 			[{ name: "" }, "name"],
 			[{ name: "x".repeat(81) }, "name"],
 			[{ name: 7 }, "name"],
+			[{ name: "Ba\u0000nk" }, "name"],
+			[{ name: "Main\u0000" }, "name"],
 			["Bank", "body"],
 		] as const) {
 			const res = await rename(bank, body);
