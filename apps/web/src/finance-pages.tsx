@@ -38,6 +38,7 @@ function PageNavigation() {
 			<Link to="/transactions/receive">Receive money</Link>
 			<Link to="/transactions/new">Make a payment or record a charge</Link>
 			<Link to="/transactions">Transaction history</Link>
+			<Link to="/favourites">Favourites</Link>
 			<Link to="/summary">Category summary</Link>
 		</nav>
 	);
@@ -826,60 +827,61 @@ export function TransactionHistoryPage() {
 	const [loadingId, setLoadingId] = useState<string>();
 	const [error, setError] = useState<string>();
 	const [filtered, setFiltered] = useState(false);
-	// Incremented by every filter change and every detail request. A detail
-	// response only applies while its sequence number is still the latest, so a
-	// stale response cannot show a transaction the active filter excludes, and
-	// the newest detail request always wins.
+	const [favouriteSaving, setFavouriteSaving] = useState(false);
+	// The transaction the User most recently chose to view. A favourite failure or response for
+	// another transaction must not touch the detail, or Correct/Duplicate would target it.
+	const selectedIdRef = useRef<string>(undefined);
+	// Detail reads. Incremented by every filter change and every detail request; a detail
+	// response applies only while its number is still the latest, so the newest detail
+	// request always wins and nothing older can overwrite it.
 	const detailSeqRef = useRef(0);
+	// List reads (first load, filter changes and the refresh after a favourite update). The
+	// list is replaced only by the latest-issued read; any older response is dropped.
+	const listSeqRef = useRef(0);
+	const filterRef = useRef<HistoryFilter>({});
+	// The favourite state the button shows between a successful update and the fresh detail
+	// read that follows it. It only drives the button; it never writes the detail or a row.
+	const [shownFavourite, setShownFavourite] = useState<{
+		id: string;
+		value: boolean;
+	}>();
 
-	const applyFilter = async (filter: HistoryFilter) => {
-		detailSeqRef.current += 1;
-		setError(undefined);
-		setSelected(undefined);
-		setLoadingId(undefined);
-		setTransactions([]);
-		setLoading(true);
-		setFiltered(isFiltered(filter));
-		try {
-			setTransactions(await api.transactions(filter));
-		} catch (e) {
-			setError(errorMessage(e, "Transaction history could not be loaded."));
-		} finally {
-			setLoading(false);
-		}
-	};
-
-	useEffect(() => {
-		let active = true;
-		Promise.all([api.accounts(), api.transactions()])
-			.then(
-				([accountRows, transactionRows]) => {
-					if (!active) return;
-					setAccounts(accountRows);
-					setTransactions(transactionRows);
-				},
-				(reason: unknown) => {
-					if (active)
-						setError(
-							errorMessage(reason, "Transaction history could not be loaded."),
-						);
-				},
-			)
-			.finally(() => {
-				if (active) setLoading(false);
-			});
-		return () => {
-			active = false;
-		};
-	}, []);
+	const loadList = useCallback(
+		async (filter: HistoryFilter, clear: boolean) => {
+			const seq = ++listSeqRef.current;
+			filterRef.current = filter;
+			if (clear) {
+				setTransactions([]);
+				setLoading(true);
+				setFiltered(isFiltered(filter));
+			}
+			try {
+				const rows = await api.transactions(filter);
+				if (seq === listSeqRef.current) setTransactions(rows);
+			} catch (e) {
+				if (seq === listSeqRef.current)
+					setError(errorMessage(e, "Transaction history could not be loaded."));
+			} finally {
+				if (seq === listSeqRef.current) setLoading(false);
+			}
+		},
+		[],
+	);
 
 	const viewDetail = async (transactionId: string) => {
 		const seq = ++detailSeqRef.current;
+		selectedIdRef.current = transactionId;
 		setError(undefined);
 		setLoadingId(transactionId);
+		setShownFavourite((current) =>
+			current?.id === transactionId ? current : undefined,
+		);
 		try {
 			const detail = await api.getTransaction(transactionId);
-			if (seq === detailSeqRef.current) setSelected(detail);
+			if (seq === detailSeqRef.current) {
+				setSelected(detail);
+				setShownFavourite(undefined);
+			}
 		} catch (e) {
 			if (seq === detailSeqRef.current)
 				setError(
@@ -889,6 +891,61 @@ export function TransactionHistoryPage() {
 			if (seq === detailSeqRef.current) setLoadingId(undefined);
 		}
 	};
+
+	const toggleFavourite = async (transaction: Transaction) => {
+		const isFavourite =
+			shownFavourite?.id === transaction.id
+				? shownFavourite.value
+				: Boolean(transaction.favouritedAt);
+		setError(undefined);
+		setFavouriteSaving(true);
+		try {
+			const updated = await api.setFavourite(transaction.id, !isFavourite);
+			// The response never writes the list or the detail: it may predate a correction a
+			// newer read has already seen. Reads issued now follow the commit, are the latest of
+			// their kind and carry every field; every older read is dropped by its number.
+			setShownFavourite({
+				id: updated.id,
+				value: Boolean(updated.favouritedAt),
+			});
+			void loadList(filterRef.current, false);
+			if (selectedIdRef.current === updated.id) void viewDetail(updated.id);
+		} catch (e) {
+			if (selectedIdRef.current === transaction.id)
+				setError(errorMessage(e, "The favourite could not be updated."));
+		} finally {
+			setFavouriteSaving(false);
+		}
+	};
+
+	const applyFilter = async (filter: HistoryFilter) => {
+		detailSeqRef.current += 1;
+		selectedIdRef.current = undefined;
+		setError(undefined);
+		setSelected(undefined);
+		setLoadingId(undefined);
+		setShownFavourite(undefined);
+		await loadList(filter, true);
+	};
+
+	useEffect(() => {
+		let active = true;
+		api.accounts().then(
+			(accountRows) => {
+				if (active) setAccounts(accountRows);
+			},
+			(reason: unknown) => {
+				if (active)
+					setError(
+						errorMessage(reason, "Transaction history could not be loaded."),
+					);
+			},
+		);
+		void loadList({}, false);
+		return () => {
+			active = false;
+		};
+	}, [loadList]);
 
 	const accountName = (id: string) =>
 		accounts.find((account) => account.id === id)?.name ??
@@ -1013,8 +1070,127 @@ export function TransactionHistoryPage() {
 						>
 							Correct this transaction
 						</Link>
+						<Link
+							to="/transactions/$transactionId/duplicate"
+							params={{ transactionId: selected.id }}
+						>
+							Duplicate as new transaction
+						</Link>
+						<button
+							type="button"
+							className="secondary"
+							disabled={favouriteSaving}
+							onClick={() => void toggleFavourite(selected)}
+						>
+							{(
+								shownFavourite?.id === selected.id
+									? shownFavourite.value
+									: Boolean(selected.favouritedAt)
+							)
+								? "Remove from favourites"
+								: "Mark as favourite"}
+						</button>
 					</div>
 				</article>
+			)}
+		</section>
+	);
+}
+
+/** F-08: the owner's favourite transactions; each can start a new editable entry. */
+export function FavouritesPage() {
+	const [accounts, setAccounts] = useState<Account[]>([]);
+	const [favourites, setFavourites] = useState<Transaction[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [savingId, setSavingId] = useState<string>();
+	const [error, setError] = useState<string>();
+
+	useEffect(() => {
+		let active = true;
+		Promise.all([api.accounts(), api.favourites()])
+			.then(
+				([accountRows, favouriteRows]) => {
+					if (!active) return;
+					setAccounts(accountRows);
+					setFavourites(favouriteRows);
+				},
+				(reason: unknown) => {
+					if (active)
+						setError(errorMessage(reason, "Favourites could not be loaded."));
+				},
+			)
+			.finally(() => {
+				if (active) setLoading(false);
+			});
+		return () => {
+			active = false;
+		};
+	}, []);
+
+	const remove = async (id: string) => {
+		setError(undefined);
+		setSavingId(id);
+		try {
+			await api.setFavourite(id, false);
+			setFavourites((current) => current.filter((t) => t.id !== id));
+		} catch (e) {
+			setError(errorMessage(e, "The favourite could not be removed."));
+		} finally {
+			setSavingId(undefined);
+		}
+	};
+
+	const accountName = (id: string) =>
+		accounts.find((account) => account.id === id)?.name ??
+		"Unavailable account";
+
+	return (
+		<section className="card wide financial-page">
+			<h1>Favourites</h1>
+			<p className="muted">
+				Start a new entry from a transaction you repeat often.
+			</p>
+			<PageNavigation />
+			{loading && <p role="status">Loading favourites…</p>}
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+			{!loading && !error && favourites.length === 0 && (
+				<p className="empty-state">No favourites yet.</p>
+			)}
+			{favourites.length > 0 && (
+				<ul className="history" aria-label="Favourite transactions">
+					{favourites.map((t) => (
+						<li key={t.id}>
+							<div className="row spread">
+								<span>
+									{t.date} · {t.form === "RECEIVE" ? "Receive" : "Payment"} ·{" "}
+									{accountName(t.primaryAccountId)}
+								</span>
+								<strong>฿{t.total}</strong>
+							</div>
+							{t.memo && <p className="muted">{t.memo}</p>}
+							<div className="row">
+								<Link
+									to="/transactions/$transactionId/duplicate"
+									params={{ transactionId: t.id }}
+								>
+									Start new entry
+								</Link>
+								<button
+									type="button"
+									className="secondary"
+									disabled={savingId === t.id}
+									onClick={() => void remove(t.id)}
+								>
+									Remove from favourites
+								</button>
+							</div>
+						</li>
+					))}
+				</ul>
 			)}
 		</section>
 	);

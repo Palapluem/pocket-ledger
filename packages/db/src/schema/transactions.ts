@@ -37,6 +37,8 @@ export const transactions = pgTable(
 		createdAt: timestamp("created_at").notNull().defaultNow(),
 		/** F-07 (D-09): when the transaction was last corrected in place; null if never. */
 		correctedAt: timestamp("corrected_at"),
+		/** F-08: when the owner marked the transaction as a favourite; null if not one. */
+		favouritedAt: timestamp("favourited_at"),
 	},
 	(table) => [
 		unique("transactions_owner_id_id_unique").on(table.ownerId, table.id),
