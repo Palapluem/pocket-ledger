@@ -8,6 +8,7 @@ import { jwtVerify, SignJWT } from "jose";
 
 import { TOKEN_TTL_SECONDS } from "./config";
 import { financeRoutes } from "./finance";
+import { reportRoutes } from "./reports";
 
 export type AppConfig = {
 	db: Database;
@@ -271,6 +272,7 @@ export function createApp(config: AppConfig) {
 		.use(
 			financeRoutes({ db: config.db, identify: identityFrom, failure, json }),
 		)
+		.use(reportRoutes({ db: config.db, identify: identityFrom, failure, json }))
 		.get("/api/health", async () => {
 			const commit = config.commit || "unknown";
 			try {

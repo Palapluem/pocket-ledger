@@ -14,6 +14,7 @@ import {
 	parseAmount,
 	primaryEffect,
 } from "./money";
+import { matchesHistory, parseHistoryQuery } from "./reports";
 
 type Identity = { id: string; displayName: string; role: string };
 type Failure = (status: number, code: string, message: string) => Response;
@@ -780,10 +781,31 @@ export function financeRoutes(deps: {
 		.get("/api/transactions", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
+			// Sprint 2 F-06: optional filters; no query keeps the Sprint 1 response.
+			const query = parseHistoryQuery(new URL(request.url).searchParams);
+			if ("field" in query)
+				return json(400, {
+					code: "INVALID_INPUT",
+					message: query.message,
+					field: query.field,
+				});
+			const { filter } = query;
 			const ledger = await readSnapshot(db, (q) =>
 				loadLedger(q, guard.identity.id),
 			);
-			return json(200, ledger.transactions.map(transactionDto));
+			if (
+				filter.accountId &&
+				!ledger.accounts.some((account) => account.id === filter.accountId)
+			)
+				return failure(404, "NOT_FOUND", "Account not found.");
+			return json(
+				200,
+				ledger.transactions
+					.filter((t) =>
+						matchesHistory(filter, { ...t, date: calendar(t.occurredOn) }),
+					)
+					.map(transactionDto),
+			);
 		})
 		.get("/api/transactions/:id", async ({ request, params }) => {
 			const guard = await requireUser(request);
