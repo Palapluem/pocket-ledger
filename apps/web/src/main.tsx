@@ -16,6 +16,7 @@ import { ApiError, api, type ManagedUser } from "./api";
 import { LoadFailed, Loading, MoneyOverview, PaymentForm } from "./finance";
 import {
 	AccountsPage,
+	FavouritesPage,
 	ReceiveMoneyPage,
 	TransactionHistoryPage,
 } from "./finance-pages";
@@ -383,21 +384,69 @@ const correctTransactionRoute = createRoute({
 function CorrectTransactionPage() {
 	const { accounts, transaction } = correctTransactionRoute.useLoaderData();
 	const navigate = useNavigate();
-	if (!transaction)
-		return (
-			<section className="card">
-				<h1>Transaction not found</h1>
-				<p className="error" role="alert">
-					This transaction is not available.
-				</p>
-				<Link to="/transactions">Back to transaction history</Link>
-			</section>
-		);
+	if (!transaction) return <TransactionNotFound />;
 	return (
 		<PaymentForm
 			key={transaction.id}
 			accounts={accounts}
 			correcting={{ id: transaction.id, draft: transaction }}
+			onSaved={() => navigate({ to: "/overview" })}
+		/>
+	);
+}
+
+const favouritesRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/favourites",
+	beforeLoad: requireFinancialUser,
+	component: FavouritesPage,
+});
+
+/** F-08: start a NEW transaction prefilled from a saved one (saved by the normal POST). */
+const duplicateTransactionRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/transactions/$transactionId/duplicate",
+	beforeLoad: requireFinancialUser,
+	loader: async ({ params }) => {
+		const accounts = await api.accounts();
+		try {
+			return {
+				accounts,
+				transaction: await api.getTransaction(params.transactionId),
+			};
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404)
+				return { accounts, transaction: null };
+			throw e;
+		}
+	},
+	pendingMs: 200,
+	pendingComponent: () => <Loading label="Loading the saved transaction…" />,
+	errorComponent: () => <LoadFailed what="the saved transaction" />,
+	component: DuplicateTransactionPage,
+});
+
+function TransactionNotFound() {
+	return (
+		<section className="card">
+			<h1>Transaction not found</h1>
+			<p className="error" role="alert">
+				This transaction is not available.
+			</p>
+			<Link to="/transactions">Back to transaction history</Link>
+		</section>
+	);
+}
+
+function DuplicateTransactionPage() {
+	const { accounts, transaction } = duplicateTransactionRoute.useLoaderData();
+	const navigate = useNavigate();
+	if (!transaction) return <TransactionNotFound />;
+	return (
+		<PaymentForm
+			key={transaction.id}
+			accounts={accounts}
+			duplicating={transaction}
 			onSaved={() => navigate({ to: "/overview" })}
 		/>
 	);
@@ -414,6 +463,8 @@ const router = createRouter({
 		receiveMoneyRoute,
 		transactionHistoryRoute,
 		correctTransactionRoute,
+		duplicateTransactionRoute,
+		favouritesRoute,
 		categorySummaryRoute,
 	]),
 });

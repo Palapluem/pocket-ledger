@@ -1,0 +1,1 @@
+ALTER TABLE "transactions" ADD COLUMN "favourited_at" timestamp;

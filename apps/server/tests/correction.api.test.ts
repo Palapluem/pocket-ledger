@@ -28,6 +28,7 @@ type Tx = {
 	memo: string | null;
 	createdAt: string;
 	correctedAt: string | null;
+	favouritedAt?: string | null;
 	allocations: { accountId: string; amount: string }[];
 };
 
@@ -681,6 +682,32 @@ describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transacti
 		const version = body.expense === OLD.expense ? OLD : NEW;
 		expect(body.expense).toBe(version.expense);
 		expect(byName(body.accounts)).toMatchObject(version.balances);
+	});
+
+	// F-08 review fix (PR #66): the favourite response and the favourites list read through
+	// the same snapshot, so a correction committing meanwhile cannot split them either.
+	test("TEST-F08-16 the favourite update response returns one complete version", async () => {
+		const body = (await interleave(() =>
+			f.send("PUT", `/api/transactions/${ids.charge}/favourite`, {
+				cookie: alice,
+			}),
+		)) as Tx;
+		expect(body.favouritedAt).not.toBeNull();
+		expect(amounts(body)).toEqual(versionOf(body.total).lines);
+	});
+
+	test("TEST-F08-17 the favourites list returns one complete version", async () => {
+		const marked = await f.send(
+			"PUT",
+			`/api/transactions/${ids.charge}/favourite`,
+			{ cookie: alice },
+		);
+		expect(marked.status).toBe(200);
+		const list = (await interleave(() =>
+			f.send("GET", "/api/favourites", { cookie: alice }),
+		)) as Tx[];
+		const charge = list.find((t) => t.id === ids.charge) as Tx;
+		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
 	});
 
 	test("a filtered history returns one complete version (TEST-F07-15)", async () => {

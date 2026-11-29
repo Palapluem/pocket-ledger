@@ -49,6 +49,8 @@ export type Transaction = {
 	createdAt: string;
 	/** F-07 (D-09): when the transaction was last corrected; null if never. */
 	correctedAt?: string | null;
+	/** F-08: when the owner marked it as a favourite; null if not a favourite. */
+	favouritedAt?: string | null;
 	allocations: TransactionAllocation[];
 };
 
@@ -221,5 +223,10 @@ export const api = {
 	summary: () => request<Summary>("/api/summary"),
 	createTransaction,
 	correctTransaction,
+	favourites: () => request<Transaction[]>("/api/favourites"),
+	setFavourite: (id: string, favourite: boolean) =>
+		request<Transaction>(`/api/transactions/${id}/favourite`, {
+			method: favourite ? "PUT" : "DELETE",
+		}),
 	health: () => request<{ status: string; commit: string }>("/api/health"),
 };
