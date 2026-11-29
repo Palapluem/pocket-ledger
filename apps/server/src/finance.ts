@@ -15,10 +15,10 @@ import {
 	primaryEffect,
 } from "./money";
 import { matchesHistory, parseHistoryQuery } from "./reports";
+import { type Query, readSnapshot } from "./snapshot";
 
 type Identity = { id: string; displayName: string; role: string };
 type Failure = (status: number, code: string, message: string) => Response;
-type Query = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 const { accounts, transactions: txns } = schema;
 const lines = schema.transactionAllocations;
@@ -71,17 +71,6 @@ class Rejection extends Error {
 		super(message);
 	}
 }
-
-/**
- * F-07 consistent reads (PR #64 review): a response built from several queries runs them
- * in one read-only REPEATABLE READ transaction, so every query sees the same snapshot and
- * a correction committing meanwhile is either wholly visible or wholly invisible.
- */
-const readSnapshot = <T>(db: Database, read: (q: Query) => Promise<T>) =>
-	db.transaction(read, {
-		isolationLevel: "repeatable read",
-		accessMode: "read only",
-	});
 
 type AccountRow = typeof accounts.$inferSelect;
 type TransactionRow = typeof txns.$inferSelect;
