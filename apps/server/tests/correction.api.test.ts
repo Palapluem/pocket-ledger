@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { schema } from "@pocket-ledger/db";
+import { type AccountType, schema } from "@pocket-ledger/db";
 import { eq, sql } from "drizzle-orm";
 
 import {
 	cardCharge,
 	financeFixture,
+	OPENING_DATE,
 	repayment,
 	salary,
 } from "./finance-helpers";
+import { FIXTURE } from "./helpers";
 
 // Sprint 2 F-07 (D-09): in-place correction through PUT /api/transactions/:id.
 // Contract: docs/sprints/sprint-2/f07-transaction-correction.md. Expected values are
@@ -679,5 +681,187 @@ describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transacti
 		const version = body.expense === OLD.expense ? OLD : NEW;
 		expect(body.expense).toBe(version.expense);
 		expect(byName(body.accounts)).toMatchObject(version.balances);
+	});
+});
+
+// Sprint 2 #61 (F-04/F-05) widened the RECEIVE/PAYMENT combinations; F-07 must correct
+// those transactions with the same shared rules. Expected values are written by hand.
+describe("corrections of the #61 receive/payment combinations", () => {
+	let wallet: string;
+	let sam: string;
+	let family: string;
+
+	const createAccount = async (
+		key: string,
+		name: string,
+		type: AccountType,
+		openingAmountSatang = 0n,
+	) => {
+		const [owner] = await f.db
+			.select({ id: schema.users.id })
+			.from(schema.users)
+			.where(eq(schema.users.email, FIXTURE.userA.email));
+		const [row] = await f.db
+			.insert(schema.accounts)
+			.values({
+				ownerId: (owner as { id: string }).id,
+				key,
+				name,
+				type,
+				openingAmountSatang,
+				openingDate: OPENING_DATE,
+			})
+			.returning({ id: schema.accounts.id });
+		return (row as { id: string }).id;
+	};
+	const body = (
+		form: "RECEIVE" | "PAYMENT",
+		primaryAccountId: string,
+		total: string,
+		lines: [string, string][],
+	) => ({
+		form,
+		primaryAccountId,
+		date: "2026-11-02",
+		total,
+		allocations: lines.map(([accountId, amount]) => ({ accountId, amount })),
+	});
+	const summary = async () =>
+		(await (await f.send("GET", "/api/summary", { cookie: alice })).json()) as {
+			income: string;
+			expense: string;
+		};
+
+	beforeEach(async () => {
+		wallet = await createAccount("wallet", "Wallet", "CASH", 80_000n);
+		sam = await createAccount("loan-to-sam", "Loan to Sam", "LOAN_GIVEN");
+		family = await createAccount("family-loan", "Family loan", "LOAN_TAKEN");
+	});
+
+	test("TEST-F07-13 / AC-F07-13: a mixed Income + Cash + Loan Taken receipt and a loan repayment are corrected in place", async () => {
+		const a = f.accounts.userA;
+		// Bank 29,500.00 and Salary 20,000.00 before these receipts (salary 20,000 - 500).
+		const mixed = await post(
+			body("RECEIVE", a.Bank, "2600.00", [
+				[a.Salary, "2000.00"],
+				[wallet, "100.00"],
+				[family, "500.00"],
+			]),
+		);
+		const res = await correct(
+			mixed.id,
+			body("RECEIVE", a.Bank, "3000.00", [
+				[a.Salary, "1500.00"],
+				[wallet, "500.00"],
+				[family, "1000.00"],
+			]),
+		);
+		expect(res.status).toBe(200);
+		const saved = (await res.json()) as Tx;
+		expect(saved.id).toBe(mixed.id);
+		expect(saved.correctedAt).not.toBeNull();
+		expect(saved.allocations.map((l) => l.amount)).toEqual([
+			"1500.00",
+			"500.00",
+			"1000.00",
+		]);
+		expect(await f.balances(alice)).toMatchObject({
+			Bank: "32500.00",
+			Salary: "21500.00",
+			Wallet: "300.00",
+			"Family loan": "1000.00",
+		});
+		expect(await summary()).toMatchObject({
+			income: "21500.00",
+			expense: "1200.00",
+		});
+		expect(await f.counts()).toEqual({ transactions: 4, lines: 7 });
+
+		// A loan repayment may be corrected up to exactly the receivable (3,000.00).
+		await post(body("PAYMENT", a.Bank, "3000.00", [[sam, "3000.00"]]));
+		const repaid = await post(
+			body("RECEIVE", a.Bank, "1000.00", [[sam, "1000.00"]]),
+		);
+		const equal = await correct(
+			repaid.id,
+			body("RECEIVE", a.Bank, "3000.00", [[sam, "3000.00"]]),
+		);
+		expect(equal.status).toBe(200);
+		expect(await f.balances(alice)).toMatchObject({
+			Bank: "32500.00",
+			"Loan to Sam": "0.00",
+		});
+		expect((await summary()).income).toBe("21500.00");
+	});
+
+	test("TEST-F07-14 / AC-F07-14: corrections that break the #61 receive rules are rejected with the POST codes and change nothing", async () => {
+		const a = f.accounts.userA;
+		const mixed = await post(
+			body("RECEIVE", a.Bank, "700.00", [
+				[a.Salary, "400.00"],
+				[wallet, "300.00"],
+			]),
+		);
+		await post(body("PAYMENT", a.Bank, "3000.00", [[sam, "3000.00"]]));
+		const repaid = await post(
+			body("RECEIVE", a.Bank, "1000.00", [[sam, "1000.00"]]),
+		);
+		const borrowed = await post(
+			body("RECEIVE", a.Bank, "500.00", [[family, "500.00"]]),
+		);
+		await post(body("PAYMENT", a.Bank, "400.00", [[family, "400.00"]]));
+
+		const rejects: [string, unknown, number, string][] = [
+			// An Expense allocation is still invalid for RECEIVE.
+			[
+				mixed.id,
+				body("RECEIVE", a.Bank, "700.00", [[a.Dining, "700.00"]]),
+				422,
+				"RULE_VIOLATION",
+			],
+			// A Loan Given primary is still invalid for RECEIVE.
+			[
+				mixed.id,
+				body("RECEIVE", sam, "700.00", [[a.Salary, "700.00"]]),
+				422,
+				"RULE_VIOLATION",
+			],
+			// More than the Wallet holds (800.00).
+			[
+				mixed.id,
+				body("RECEIVE", a.Bank, "800.01", [[wallet, "800.01"]]),
+				422,
+				"RULE_VIOLATION",
+			],
+			// More than the receivable (3,000.00).
+			[
+				repaid.id,
+				body("RECEIVE", a.Bank, "3000.01", [[sam, "3000.01"]]),
+				422,
+				"RULE_VIOLATION",
+			],
+			// Lowering the borrowing would leave the later 400.00 repayment overdrawn.
+			[
+				borrowed.id,
+				body("RECEIVE", a.Bank, "300.00", [[family, "300.00"]]),
+				422,
+				"RULE_VIOLATION",
+			],
+			// Another User's account is out of scope.
+			[
+				mixed.id,
+				body("RECEIVE", a.Bank, "1.00", [[f.accounts.userB.Bank, "1.00"]]),
+				404,
+				"NOT_FOUND",
+			],
+		];
+		for (const [id, payload, status, code] of rejects) {
+			const before = await snapshot(id);
+			const res = await correct(id, payload);
+			expect(res.status).toBe(status);
+			expect(((await res.json()) as { code: string }).code).toBe(code);
+			expect(await snapshot(id)).toEqual(before);
+		}
+		expect((await detail(mixed.id)).correctedAt).toBeNull();
 	});
 });
