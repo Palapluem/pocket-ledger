@@ -682,6 +682,40 @@ describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transacti
 		expect(body.expense).toBe(version.expense);
 		expect(byName(body.accounts)).toMatchObject(version.balances);
 	});
+
+	test("a filtered history returns one complete version (TEST-F07-15)", async () => {
+		const a = f.accounts.userA;
+		const history = (await interleave(() =>
+			f.send("GET", `/api/transactions?accountId=${a.Dining}`, {
+				cookie: alice,
+			}),
+		)) as Tx[];
+		expect(history.map((t) => t.id)).toEqual([ids.charge]);
+		const charge = history[0] as Tx;
+		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
+	});
+
+	test("the category summary returns one version (TEST-F07-16)", async () => {
+		const body = (await interleave(() =>
+			f.send("GET", "/api/summary/categories?from=2026-11-01&to=2026-11-30", {
+				cookie: alice,
+			}),
+		)) as {
+			expense: {
+				total: string;
+				accounts: { name: string; total: string }[];
+			};
+		};
+		const version = body.expense.total === OLD.expense ? OLD : NEW;
+		expect(body.expense.total).toBe(version.expense);
+		const totals = Object.fromEntries(
+			body.expense.accounts.map((r) => [r.name, r.total]),
+		);
+		expect(totals).toMatchObject({
+			Dining: version.balances.Dining,
+			Groceries: version.balances.Groceries,
+		});
+	});
 });
 
 // Sprint 2 #61 (F-04/F-05) widened the RECEIVE/PAYMENT combinations; F-07 must correct
