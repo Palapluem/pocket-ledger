@@ -44,6 +44,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-duplicator-pass",
 	},
+	/** Used only by the Sprint 3 F-08 favourites journey (TEST-F08-14). */
+	favourer: {
+		email: "fern@e2e.test",
+		displayName: "Fern",
+		role: "user" as const,
+		password: "e2e-favourer-pass",
+	},
 	/** Used only by the Lab 5 live-check receipt test (scripts/live-check.ts). */
 	receipt: {
 		email: "rex@e2e.test",
