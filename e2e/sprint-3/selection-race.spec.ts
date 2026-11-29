@@ -309,4 +309,74 @@ test.describe("TEST-F08-15 / AC-F08-15 delayed responses keep the current select
 			}),
 		).toHaveText("Remove from favourites");
 	});
+
+	test("TEST-F08-20 a delayed favourite response does not put a stale row back in the history list", async ({
+		page,
+	}) => {
+		await recordCharge(page, "290.00");
+		await recordCharge(page, "440.00");
+		const { a } = await openHistory(page, "290.00", "440.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		await viewButton(page, "290.00").click();
+		await expect(detail).toContainText("฿290.00");
+
+		// The favourite PUT commits, but its response (A as it was: 290.00, no memo) is held.
+		const release = await holdResponse(
+			page,
+			"PUT",
+			`/api/transactions/${a.id}/favourite`,
+		);
+		const favourited = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}/favourite`,
+		);
+		await detail.getByRole("button", { name: "Mark as favourite" }).click();
+
+		// A is corrected through the API (new total and memo) ...
+		const current = (await (
+			await page.request.get(`/api/transactions/${a.id}`)
+		).json()) as {
+			form: string;
+			primaryAccountId: string;
+			date: string;
+			allocations: { accountId: string }[];
+		};
+		const corrected = await page.request.put(`/api/transactions/${a.id}`, {
+			headers: { Origin: new URL(page.url()).origin },
+			data: {
+				form: current.form,
+				primaryAccountId: current.primaryAccountId,
+				date: current.date,
+				total: "295.00",
+				allocations: [
+					{ accountId: current.allocations[0]?.accountId, amount: "295.00" },
+				],
+				memo: "List memo",
+			},
+		});
+		expect(corrected.status()).toBe(200);
+
+		// ... and a newer list read shows the corrected row.
+		const relisted = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === "/api/transactions" &&
+				r.request().method() === "GET",
+		);
+		await page.getByRole("button", { name: "Apply filters" }).click();
+		await settle(page, await relisted);
+		const row = page.getByRole("row", { name: /฿295\.00/ });
+		await expect(row).toContainText("List memo");
+
+		// The old favourite response is released after the newer list read.
+		release();
+		expect((await favourited).status()).toBe(200);
+		await expect(
+			page.getByRole("button", { name: "Mark as favourite" }),
+		).toHaveCount(0);
+		await settle(page, await favourited);
+
+		await expect(row).toContainText("List memo");
+		await expect(page.getByRole("row", { name: /฿290\.00/ })).toHaveCount(0);
+	});
 });
