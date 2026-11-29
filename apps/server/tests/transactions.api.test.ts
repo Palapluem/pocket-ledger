@@ -234,7 +234,7 @@ describe("TEST-15 / AC-15 account types and references", () => {
 		expect(await f.counts()).toEqual({ transactions: 0, lines: 0 });
 	});
 
-	test("RECEIVE requires a Cash primary account and Income-only allocations", async () => {
+	test("RECEIVE requires a Cash primary account and compatible allocations", async () => {
 		const a = f.accounts.userA;
 		const invalidCases: [string, unknown, string][] = [
 			[
@@ -257,14 +257,6 @@ describe("TEST-15 / AC-15 account types and references", () => {
 				salaryReceipt(a, {
 					total: "1.00",
 					allocations: [{ accountId: a.Bank, amount: "1.00" }],
-				}),
-				"RULE_VIOLATION",
-			],
-			[
-				"Loan Taken allocation",
-				salaryReceipt(a, {
-					total: "1.00",
-					allocations: [{ accountId: a["Credit card"], amount: "1.00" }],
 				}),
 				"RULE_VIOLATION",
 			],
