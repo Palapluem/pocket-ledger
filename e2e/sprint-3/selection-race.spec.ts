@@ -88,6 +88,30 @@ const holdResponse = async (page: Page, method: string, pathname: string) => {
 	return () => release();
 };
 
+/** Like holdResponse, but only the first matching request is held; later ones pass through. */
+const holdFirstResponse = async (
+	page: Page,
+	method: string,
+	pathname: string,
+) => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let taken = false;
+	await page.route(
+		(url) => url.pathname === pathname,
+		async (route) => {
+			if (route.request().method() !== method || taken) return route.fallback();
+			taken = true;
+			const response = await route.fetch();
+			await gate;
+			await route.fulfill({ response });
+		},
+	);
+	return () => release();
+};
+
 /** Waits until the page has read a released response body and rendered at least twice. */
 const settle = async (page: Page, response: Response) => {
 	await response.finished();
@@ -378,5 +402,79 @@ test.describe("TEST-F08-15 / AC-F08-15 delayed responses keep the current select
 
 		await expect(row).toContainText("List memo");
 		await expect(page.getByRole("row", { name: /฿290\.00/ })).toHaveCount(0);
+	});
+
+	test("TEST-F08-21 an in-flight filter read that captured the old row cannot repopulate it after the favourite refresh", async ({
+		page,
+	}) => {
+		await recordCharge(page, "300.00");
+		await recordCharge(page, "450.00");
+		const { a } = await openHistory(page, "300.00", "450.00");
+		const detail = page.getByRole("article", { name: "Transaction detail" });
+
+		await viewButton(page, "300.00").click();
+		await expect(detail).toContainText("฿300.00");
+
+		// The favourite PUT commits, but its response is held.
+		const releasePut = await holdResponse(
+			page,
+			"PUT",
+			`/api/transactions/${a.id}/favourite`,
+		);
+		const favourited = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/transactions/${a.id}/favourite`,
+		);
+		await detail.getByRole("button", { name: "Mark as favourite" }).click();
+
+		// A filter read is issued now: it captures A as it is (300.00, no memo) and stays in
+		// flight; the list is cleared while it loads.
+		const releaseFilter = await holdFirstResponse(
+			page,
+			"GET",
+			"/api/transactions",
+		);
+		const filtered = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === "/api/transactions" &&
+				r.request().method() === "GET",
+		);
+		await page.getByRole("button", { name: "Apply filters" }).click();
+
+		// A is then corrected through the API.
+		const current = (await (
+			await page.request.get(`/api/transactions/${a.id}`)
+		).json()) as {
+			form: string;
+			primaryAccountId: string;
+			date: string;
+			allocations: { accountId: string }[];
+		};
+		const corrected = await page.request.put(`/api/transactions/${a.id}`, {
+			headers: { Origin: new URL(page.url()).origin },
+			data: {
+				form: current.form,
+				primaryAccountId: current.primaryAccountId,
+				date: current.date,
+				total: "305.00",
+				allocations: [
+					{ accountId: current.allocations[0]?.accountId, amount: "305.00" },
+				],
+				memo: "Refreshed memo",
+			},
+		});
+		expect(corrected.status()).toBe(200);
+
+		// The favourite response arrives; the page refreshes the list and shows the fresh row.
+		releasePut();
+		expect((await favourited).status()).toBe(200);
+		const row = page.getByRole("row", { name: /฿305\.00/ });
+		await expect(row).toContainText("Refreshed memo");
+
+		// The old filter read is released last and must be dropped.
+		releaseFilter();
+		await settle(page, await filtered);
+		await expect(row).toContainText("Refreshed memo");
+		await expect(page.getByRole("row", { name: /฿300\.00/ })).toHaveCount(0);
 	});
 });
