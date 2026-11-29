@@ -616,6 +616,9 @@ export function TransactionHistoryPage() {
 	// The transaction the User most recently chose to view. A response that arrives after the
 	// User has moved on must not replace the detail, or Correct/Duplicate would target it.
 	const selectedIdRef = useRef<string>(undefined);
+	// Sequence of detail-view requests. A response is applied only while it is still the latest
+	// one, so an older GET for the same transaction cannot overwrite a newer favourite update.
+	const detailSeqRef = useRef(0);
 
 	const toggleFavourite = async (transaction: Transaction) => {
 		setError(undefined);
@@ -628,7 +631,10 @@ export function TransactionHistoryPage() {
 			setTransactions((current) =>
 				current.map((row) => (row.id === updated.id ? updated : row)),
 			);
-			if (selectedIdRef.current === updated.id) setSelected(updated);
+			if (selectedIdRef.current === updated.id) {
+				detailSeqRef.current += 1;
+				setSelected(updated);
+			}
 		} catch (e) {
 			if (selectedIdRef.current === transaction.id)
 				setError(errorMessage(e, "The favourite could not be updated."));
@@ -665,11 +671,12 @@ export function TransactionHistoryPage() {
 		setError(undefined);
 		setLoadingId(transactionId);
 		selectedIdRef.current = transactionId;
+		const seq = ++detailSeqRef.current;
 		try {
 			const detail = await api.getTransaction(transactionId);
-			if (selectedIdRef.current === transactionId) setSelected(detail);
+			if (detailSeqRef.current === seq) setSelected(detail);
 		} catch (e) {
-			if (selectedIdRef.current === transactionId)
+			if (detailSeqRef.current === seq)
 				setError(
 					errorMessage(e, "The saved transaction detail could not be loaded."),
 				);
