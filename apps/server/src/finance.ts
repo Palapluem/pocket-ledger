@@ -14,10 +14,11 @@ import {
 	parseAmount,
 	primaryEffect,
 } from "./money";
+import { matchesHistory, parseHistoryQuery } from "./reports";
+import { type Query, readSnapshot } from "./snapshot";
 
 type Identity = { id: string; displayName: string; role: string };
 type Failure = (status: number, code: string, message: string) => Response;
-type Query = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 const { accounts, transactions: txns } = schema;
 const lines = schema.transactionAllocations;
@@ -76,7 +77,7 @@ type TransactionRow = typeof txns.$inferSelect;
 type LineRow = typeof lines.$inferSelect;
 
 /** Every account and transaction of one owner; scoped before any calculation. */
-async function loadLedger(q: Query, ownerId: string) {
+export async function loadLedger(q: Query, ownerId: string) {
 	const accountRows = await q
 		.select()
 		.from(accounts)
@@ -131,13 +132,27 @@ const transactionDto = (t: TransactionRow & { lines: LineRow[] }) => ({
 	total: formatAmount(t.totalSatang),
 	memo: t.memo,
 	createdAt: t.createdAt.toISOString(),
+	correctedAt: t.correctedAt === null ? null : t.correctedAt.toISOString(),
 	allocations: t.lines.map((l) => ({
 		accountId: l.accountId,
 		amount: formatAmount(l.amountSatang),
 	})),
 });
 
-function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
+/** One account's response DTO, read from one snapshot (F-07 consistent reads). */
+export async function accountDtoById(
+	db: Database,
+	ownerId: string,
+	id: string,
+) {
+	const dto = accountDtos(
+		await readSnapshot(db, (q) => loadLedger(q, ownerId)),
+	).find((item) => item.id === id);
+	if (!dto) throw new Error("account DTO was not produced");
+	return dto;
+}
+
+export function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 	const balances = deriveBalances(
 		ledger.accounts,
 		ledger.transactions.map(asLedger),
@@ -164,7 +179,7 @@ function accountDtos(ledger: Awaited<ReturnType<typeof loadLedger>>) {
 		}));
 }
 
-type TransactionInput = {
+export type TransactionInput = {
 	form: "PAYMENT" | "RECEIVE";
 	primaryAccountId: string;
 	date: string;
@@ -217,143 +232,191 @@ function parseTransaction(
 	};
 }
 
+/** The saved version a correction replaces (F-07, D-09). */
+type Replacing = { id: string; accountIds: string[] };
+
 /**
- * Validates and saves one transaction atomically (D-03/D-04): ownership, form/type
- * compatibility, exact allocation sum, date bounds and no negative balances, all checked
- * inside one database transaction against locked account rows.
+ * Validates one transaction (D-03/D-04/D-08) inside the caller's database transaction:
+ * ownership, form/type compatibility from the effect matrix, exact allocation sum, the
+ * payment limit, date bounds and no negative balances, against locked account rows.
+ * Throws a Rejection and writes nothing. `excludeTransactionId` leaves one saved
+ * transaction out of the balance derivation so a replacement (F-07 correction) can reuse
+ * these rules. `replacing` (F-07) removes the original version from the ledger and also
+ * locks and balance-checks its accounts, so a correction cannot strand an account that
+ * depended on the original's effect.
  */
-async function saveTransaction(
-	db: Database,
+export async function validateTransaction(
+	tx: Query,
 	ownerId: string,
 	input: TransactionInput,
+	options: { excludeTransactionId?: string; replacing?: Replacing } = {},
 ) {
+	const excludedId = options.replacing?.id ?? options.excludeTransactionId;
 	const ruleRejection = (code: string, message: string) =>
 		new Rejection(
 			422,
 			input.form === "RECEIVE" ? "RULE_VIOLATION" : code,
 			message,
 		);
+	const referenced = [
+		input.primaryAccountId,
+		...input.allocations.map((l) => l.accountId),
+	];
+	const locked = await tx
+		.select()
+		.from(accounts)
+		.where(
+			and(
+				eq(accounts.ownerId, ownerId),
+				inArray(accounts.id, [
+					...new Set([...referenced, ...(options.replacing?.accountIds ?? [])]),
+				]),
+			),
+		)
+		.orderBy(asc(accounts.id))
+		.for("update");
+	const byId = new Map(locked.map((a) => [a.id, a]));
+	// Out-of-scope references get the same answer as missing ones (no disclosure).
+	if (referenced.some((id) => !byId.has(id)))
+		throw new Rejection(404, "NOT_FOUND", "Account not found.");
+	// The accounts of the version being saved; `locked` may also hold the original's.
+	const involved = [...new Set(referenced)].map(
+		(id) => byId.get(id) as AccountRow,
+	);
+
+	const lineIds = input.allocations.map((l) => l.accountId);
+	if (
+		new Set(lineIds).size !== lineIds.length ||
+		lineIds.includes(input.primaryAccountId)
+	)
+		throw ruleRejection(
+			"INVALID_ALLOCATION",
+			"Each allocation must use a different account other than the primary account.",
+		);
+	const sum = input.allocations.reduce((s, l) => s + l.amountSatang, 0n);
+	if (sum !== input.totalSatang)
+		throw ruleRejection(
+			"ALLOCATION_MISMATCH",
+			"Allocations must add up exactly to the total.",
+		);
+
+	const primary = byId.get(input.primaryAccountId) as AccountRow;
+	if (input.form === "RECEIVE" && primary.type !== "CASH")
+		throw ruleRejection(
+			"INCOMPATIBLE_ACCOUNT",
+			"Money can only be received into a Cash account.",
+		);
+	if (primaryEffect(input.form, primary.type) === null)
+		throw ruleRejection(
+			"INCOMPATIBLE_ACCOUNT",
+			"This account type cannot be the primary account for this form.",
+		);
+	for (const id of lineIds) {
+		const account = byId.get(id) as AccountRow;
+		if (allocationEffect(input.form, account.type) === null)
+			throw ruleRejection(
+				"INCOMPATIBLE_ACCOUNT",
+				"An allocation account type is not allowed for this form.",
+			);
+	}
+
+	// D-08: the owner-set payment limit of a Loan Taken primary account, read from the
+	// row locked above. It precedes the D-04 date bounds and the balance check.
+	if (
+		input.form === "PAYMENT" &&
+		primary.type === "LOAN_TAKEN" &&
+		primary.paymentLimitSatang !== null &&
+		input.totalSatang > primary.paymentLimitSatang
+	)
+		throw new Rejection(
+			422,
+			"PAYMENT_LIMIT_EXCEEDED",
+			`A payment from this account cannot exceed THB ${formatAmount(primary.paymentLimitSatang)}.`,
+		);
+
+	// Sprint 2 F-03: a balance-bearing account without an opening date is not
+	// initialized and cannot be used until its opening state is saved.
+	const uninitialized = locked.find(
+		(a) => isBalanceAccount(a.type) && a.openingDate === null,
+	);
+	if (uninitialized)
+		throw ruleRejection(
+			"INVALID_DATE",
+			`Set the opening amount and date of "${uninitialized.name}" before using it in a transaction.`,
+		);
+	if (input.date > bangkokToday())
+		throw ruleRejection("INVALID_DATE", "The date cannot be later than today.");
+	if (
+		input.form === "RECEIVE" &&
+		involved.some((a) => a.type === "CASH" && a.openingDate === null)
+	)
+		throw ruleRejection(
+			"INVALID_DATE",
+			"Set the Cash account opening date before recording this transaction.",
+		);
+	if (
+		involved.some(
+			(a) =>
+				isBalanceAccount(a.type) &&
+				(a.openingDate === null || input.date < calendar(a.openingDate)),
+		)
+	)
+		throw ruleRejection(
+			"INVALID_DATE",
+			"The date cannot be before an affected account's opening date.",
+		);
+
+	const ledger = await loadLedger(tx, ownerId);
+	const balances = deriveBalances(ledger.accounts, [
+		...ledger.transactions.filter((t) => t.id !== excludedId).map(asLedger),
+		{
+			form: input.form,
+			primaryAccountId: input.primaryAccountId,
+			totalSatang: input.totalSatang,
+			allocations: input.allocations,
+		},
+	]);
+	if (
+		locked.some(
+			(a) => isBalanceAccount(a.type) && (balances.get(a.id) ?? 0n) < 0n,
+		)
+	)
+		throw ruleRejection(
+			"INSUFFICIENT_BALANCE",
+			"This would make an account balance negative.",
+		);
+	return { accounts: byId };
+}
+
+async function insertLines(
+	tx: Query,
+	ownerId: string,
+	transactionId: string,
+	allocations: TransactionInput["allocations"],
+) {
+	const saved = await tx
+		.insert(lines)
+		.values(
+			allocations.map((l, position) => ({
+				ownerId,
+				transactionId,
+				accountId: l.accountId,
+				amountSatang: l.amountSatang,
+				position,
+			})),
+		)
+		.returning();
+	return saved.sort((a, b) => a.position - b.position);
+}
+
+/** Validates (validateTransaction) and saves one transaction atomically. */
+async function saveTransaction(
+	db: Database,
+	ownerId: string,
+	input: TransactionInput,
+) {
 	return db.transaction(async (tx) => {
-		const referenced = [
-			input.primaryAccountId,
-			...input.allocations.map((l) => l.accountId),
-		];
-		const locked = await tx
-			.select()
-			.from(accounts)
-			.where(
-				and(
-					eq(accounts.ownerId, ownerId),
-					inArray(accounts.id, [...new Set(referenced)]),
-				),
-			)
-			.orderBy(asc(accounts.id))
-			.for("update");
-		const byId = new Map(locked.map((a) => [a.id, a]));
-		// Out-of-scope references get the same answer as missing ones (no disclosure).
-		if (referenced.some((id) => !byId.has(id)))
-			throw new Rejection(404, "NOT_FOUND", "Account not found.");
-
-		const lineIds = input.allocations.map((l) => l.accountId);
-		if (
-			new Set(lineIds).size !== lineIds.length ||
-			lineIds.includes(input.primaryAccountId)
-		)
-			throw ruleRejection(
-				"INVALID_ALLOCATION",
-				"Each allocation must use a different account other than the primary account.",
-			);
-		const sum = input.allocations.reduce((s, l) => s + l.amountSatang, 0n);
-		if (sum !== input.totalSatang)
-			throw ruleRejection(
-				"ALLOCATION_MISMATCH",
-				"Allocations must add up exactly to the total.",
-			);
-
-		const primary = byId.get(input.primaryAccountId) as AccountRow;
-		if (input.form === "RECEIVE" && primary.type !== "CASH")
-			throw ruleRejection(
-				"INCOMPATIBLE_ACCOUNT",
-				"Salary receipts require a Cash primary account.",
-			);
-		if (primaryEffect(input.form, primary.type) === null)
-			throw ruleRejection(
-				"INCOMPATIBLE_ACCOUNT",
-				"This account type cannot be the primary account for this form.",
-			);
-		for (const id of lineIds) {
-			const account = byId.get(id) as AccountRow;
-			if (input.form === "RECEIVE" && account.type !== "INCOME")
-				throw ruleRejection(
-					"INCOMPATIBLE_ACCOUNT",
-					"Salary receipts require an Income allocation account.",
-				);
-			if (allocationEffect(input.form, account.type) === null)
-				throw ruleRejection(
-					"INCOMPATIBLE_ACCOUNT",
-					"An allocation account type is not allowed for this form.",
-				);
-		}
-
-		// D-08: the owner-set payment limit of a Loan Taken primary account, read from the
-		// row locked above. It precedes the D-04 date bounds and the balance check.
-		if (
-			input.form === "PAYMENT" &&
-			primary.type === "LOAN_TAKEN" &&
-			primary.paymentLimitSatang !== null &&
-			input.totalSatang > primary.paymentLimitSatang
-		)
-			throw new Rejection(
-				422,
-				"PAYMENT_LIMIT_EXCEEDED",
-				`A payment from this account cannot exceed THB ${formatAmount(primary.paymentLimitSatang)}.`,
-			);
-
-		if (input.date > bangkokToday())
-			throw ruleRejection(
-				"INVALID_DATE",
-				"The date cannot be later than today.",
-			);
-		if (
-			input.form === "RECEIVE" &&
-			locked.some((a) => a.type === "CASH" && a.openingDate === null)
-		)
-			throw ruleRejection(
-				"INVALID_DATE",
-				"Set the Cash account opening date before recording this transaction.",
-			);
-		if (
-			locked.some(
-				(a) =>
-					isBalanceAccount(a.type) &&
-					(a.openingDate === null || input.date < calendar(a.openingDate)),
-			)
-		)
-			throw ruleRejection(
-				"INVALID_DATE",
-				"The date cannot be before an affected account's opening date.",
-			);
-
-		const ledger = await loadLedger(tx, ownerId);
-		const balances = deriveBalances(ledger.accounts, [
-			...ledger.transactions.map(asLedger),
-			{
-				form: input.form,
-				primaryAccountId: input.primaryAccountId,
-				totalSatang: input.totalSatang,
-				allocations: input.allocations,
-			},
-		]);
-		if (
-			locked.some(
-				(a) => isBalanceAccount(a.type) && (balances.get(a.id) ?? 0n) < 0n,
-			)
-		)
-			throw ruleRejection(
-				"INSUFFICIENT_BALANCE",
-				"This would make an account balance negative.",
-			);
-
+		await validateTransaction(tx, ownerId, input);
 		const [saved] = await tx
 			.insert(txns)
 			.values({
@@ -366,20 +429,77 @@ async function saveTransaction(
 			})
 			.returning();
 		if (!saved) throw new Error("transaction insert returned no row");
-		const savedLines = await tx
-			.insert(lines)
-			.values(
-				input.allocations.map((l, position) => ({
-					ownerId,
-					transactionId: saved.id,
-					accountId: l.accountId,
-					amountSatang: l.amountSatang,
-					position,
-				})),
-			)
-			.returning();
-		savedLines.sort((a, b) => a.position - b.position);
+		const savedLines = await insertLines(
+			tx,
+			ownerId,
+			saved.id,
+			input.allocations,
+		);
 		return transactionDto({ ...saved, lines: savedLines });
+	});
+}
+
+/**
+ * F-07 (D-09): corrects one owned transaction in place. The transaction row is locked
+ * first, so corrections of one transaction serialize; the rules then run as if the
+ * corrected version were being saved, with the original's effects removed. Any rejection
+ * or failure rolls back the whole correction.
+ */
+async function correctTransaction(
+	db: Database,
+	ownerId: string,
+	transactionId: string,
+	input: TransactionInput,
+) {
+	return db.transaction(async (tx) => {
+		const [original] = await tx
+			.select()
+			.from(txns)
+			.where(and(eq(txns.id, transactionId), eq(txns.ownerId, ownerId)))
+			.limit(1)
+			.for("update");
+		if (!original)
+			throw new Rejection(404, "NOT_FOUND", "Transaction not found.");
+		if (original.form !== input.form)
+			throw new Rejection(
+				422,
+				"FORM_CHANGE_NOT_ALLOWED",
+				"A transaction's form cannot change. Record a new transaction instead.",
+			);
+		const originalLines = await tx
+			.select({ accountId: lines.accountId })
+			.from(lines)
+			.where(eq(lines.transactionId, original.id));
+		await validateTransaction(tx, ownerId, input, {
+			replacing: {
+				id: original.id,
+				accountIds: [
+					original.primaryAccountId,
+					...originalLines.map((l) => l.accountId),
+				],
+			},
+		});
+
+		const [updated] = await tx
+			.update(txns)
+			.set({
+				primaryAccountId: input.primaryAccountId,
+				occurredOn: input.date,
+				totalSatang: input.totalSatang,
+				memo: input.memo,
+				correctedAt: new Date(),
+			})
+			.where(and(eq(txns.id, original.id), eq(txns.ownerId, ownerId)))
+			.returning();
+		if (!updated) throw new Error("transaction update returned no row");
+		await tx.delete(lines).where(eq(lines.transactionId, original.id));
+		const savedLines = await insertLines(
+			tx,
+			ownerId,
+			original.id,
+			input.allocations,
+		);
+		return transactionDto({ ...updated, lines: savedLines });
 	});
 }
 
@@ -410,7 +530,12 @@ export function financeRoutes(deps: {
 		.get("/api/accounts", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
-			return json(200, accountDtos(await loadLedger(db, guard.identity.id)));
+			return json(
+				200,
+				accountDtos(
+					await readSnapshot(db, (q) => loadLedger(q, guard.identity.id)),
+				),
+			);
 		})
 		.get("/api/accounts/:id", async ({ request, params }) => {
 			const guard = await requireUser(request);
@@ -418,7 +543,9 @@ export function financeRoutes(deps: {
 			const notFound = failure(404, "NOT_FOUND", "Account not found.");
 			if (!UUID.test(params.id)) return notFound;
 
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			if (!ledger.accounts.some((account) => account.id === params.id))
 				return notFound;
 			const account = accountDtos(ledger).find((item) => item.id === params.id);
@@ -446,7 +573,7 @@ export function financeRoutes(deps: {
 			const openingDate = input.date;
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -523,19 +650,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const updatedLedger = {
-						...ledger,
-						accounts: ledger.accounts.map((row) =>
-							row.id === updated.id ? updated : row,
-						),
-					};
-					const result = accountDtos(updatedLedger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);
@@ -571,7 +691,7 @@ export function financeRoutes(deps: {
 				return failure(404, "NOT_FOUND", "Account not found.");
 
 			try {
-				const accountDto = await db.transaction(async (tx) => {
+				const accountId = await db.transaction(async (tx) => {
 					const [account] = await tx
 						.select()
 						.from(accounts)
@@ -606,14 +726,12 @@ export function financeRoutes(deps: {
 					if (!updated)
 						throw new Rejection(404, "NOT_FOUND", "Account not found.");
 
-					const ledger = await loadLedger(tx, guard.identity.id);
-					const result = accountDtos(ledger).find(
-						(item) => item.id === updated.id,
-					);
-					if (!result) throw new Error("updated account DTO was not produced");
-					return result;
+					return updated.id;
 				});
-				return json(200, accountDto);
+				return json(
+					200,
+					await accountDtoById(db, guard.identity.id, accountId),
+				);
 			} catch (error) {
 				if (error instanceof Rejection)
 					return failure(error.status, error.code, error.message);
@@ -623,27 +741,53 @@ export function financeRoutes(deps: {
 		.get("/api/transactions", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
-			const ledger = await loadLedger(db, guard.identity.id);
-			return json(200, ledger.transactions.map(transactionDto));
+			// Sprint 2 F-06: optional filters; no query keeps the Sprint 1 response.
+			const query = parseHistoryQuery(new URL(request.url).searchParams);
+			if ("field" in query)
+				return json(400, {
+					code: "INVALID_INPUT",
+					message: query.message,
+					field: query.field,
+				});
+			const { filter } = query;
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
+			if (
+				filter.accountId &&
+				!ledger.accounts.some((account) => account.id === filter.accountId)
+			)
+				return failure(404, "NOT_FOUND", "Account not found.");
+			return json(
+				200,
+				ledger.transactions
+					.filter((t) =>
+						matchesHistory(filter, { ...t, date: calendar(t.occurredOn) }),
+					)
+					.map(transactionDto),
+			);
 		})
 		.get("/api/transactions/:id", async ({ request, params }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
 			const notFound = failure(404, "NOT_FOUND", "Transaction not found.");
 			if (!UUID.test(params.id)) return notFound;
-			const [row] = await db
-				.select()
-				.from(txns)
-				.where(
-					and(eq(txns.id, params.id), eq(txns.ownerId, guard.identity.id)),
-				);
-			if (!row) return notFound;
-			const rowLines = await db
-				.select()
-				.from(lines)
-				.where(eq(lines.transactionId, row.id))
-				.orderBy(asc(lines.position));
-			return json(200, transactionDto({ ...row, lines: rowLines }));
+			const found = await readSnapshot(db, async (q) => {
+				const [row] = await q
+					.select()
+					.from(txns)
+					.where(
+						and(eq(txns.id, params.id), eq(txns.ownerId, guard.identity.id)),
+					);
+				if (!row) return null;
+				const rowLines = await q
+					.select()
+					.from(lines)
+					.where(eq(lines.transactionId, row.id))
+					.orderBy(asc(lines.position));
+				return { ...row, lines: rowLines };
+			});
+			return found ? json(200, transactionDto(found)) : notFound;
 		})
 		.post("/api/transactions", async ({ request }) => {
 			const guard = await requireUser(request);
@@ -674,6 +818,42 @@ export function financeRoutes(deps: {
 				throw error;
 			}
 		})
+		.put("/api/transactions/:id", async ({ request, params }) => {
+			const guard = await requireUser(request);
+			if (guard.error) return guard.error;
+			let body: unknown;
+			try {
+				body = await request.json();
+			} catch {
+				body = undefined;
+			}
+			const parsed = parseTransaction(body);
+			if ("field" in parsed) {
+				return json(400, {
+					code: "INVALID_INPUT",
+					message:
+						"Check the form, account, date and amounts (greater than 0, at most two decimals).",
+					field: parsed.field,
+				});
+			}
+			if (!UUID.test(params.id))
+				return failure(404, "NOT_FOUND", "Transaction not found.");
+			try {
+				return json(
+					200,
+					await correctTransaction(
+						db,
+						guard.identity.id,
+						params.id,
+						parsed.input,
+					),
+				);
+			} catch (error) {
+				if (error instanceof Rejection)
+					return failure(error.status, error.code, error.message);
+				throw error;
+			}
+		})
 		.get("/api/summary", async ({ request }) => {
 			const guard = await requireUser(request);
 			if (guard.error) return guard.error;
@@ -690,7 +870,9 @@ export function financeRoutes(deps: {
 					"INVALID_RANGE",
 					"Give both from and to as YYYY-MM-DD with from on or before to.",
 				);
-			const ledger = await loadLedger(db, guard.identity.id);
+			const ledger = await readSnapshot(db, (q) =>
+				loadLedger(q, guard.identity.id),
+			);
 			const types = new Map(ledger.accounts.map((a) => [a.id, a.type]));
 			let income = 0n;
 			let expense = 0n;
