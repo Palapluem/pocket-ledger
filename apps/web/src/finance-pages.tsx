@@ -831,68 +831,85 @@ export function TransactionHistoryPage() {
 	// The transaction the User most recently chose to view. A favourite failure or response for
 	// another transaction must not touch the detail, or Correct/Duplicate would target it.
 	const selectedIdRef = useRef<string>(undefined);
-	// Incremented by every filter change and every detail request. A detail
-	// response only applies while its sequence number is still the latest, so a
-	// stale response cannot show a transaction the active filter excludes, and
-	// the newest detail request always wins. A favourite update uses the same
-	// sequence (see toggleFavourite).
+	// Detail reads. Incremented by every filter change and every detail request; a detail
+	// response applies only while its number is still the latest, so the newest detail
+	// request always wins and nothing older can overwrite it.
 	const detailSeqRef = useRef(0);
+	// List reads (first load, filter changes and the refresh after a favourite update). The
+	// list is replaced only by the latest-issued read; any older response is dropped.
+	const listSeqRef = useRef(0);
+	const filterRef = useRef<HistoryFilter>({});
+	// The favourite state the button shows between a successful update and the fresh detail
+	// read that follows it. It only drives the button; it never writes the detail or a row.
+	const [shownFavourite, setShownFavourite] = useState<{
+		id: string;
+		value: boolean;
+	}>();
 
-	// Latest row refresh per transaction; an older refresh must not replace a newer one.
-	// A refresh is also dropped if a list read started after it, which is newer than it.
-	const rowSeqRef = useRef(new Map<string, number>());
-	const listEpochRef = useRef(0);
-	const refreshRow = async (id: string) => {
-		const seq = (rowSeqRef.current.get(id) ?? 0) + 1;
-		rowSeqRef.current.set(id, seq);
-		const epoch = listEpochRef.current;
+	const loadList = useCallback(
+		async (filter: HistoryFilter, clear: boolean) => {
+			const seq = ++listSeqRef.current;
+			filterRef.current = filter;
+			if (clear) {
+				setTransactions([]);
+				setLoading(true);
+				setFiltered(isFiltered(filter));
+			}
+			try {
+				const rows = await api.transactions(filter);
+				if (seq === listSeqRef.current) setTransactions(rows);
+			} catch (e) {
+				if (seq === listSeqRef.current)
+					setError(errorMessage(e, "Transaction history could not be loaded."));
+			} finally {
+				if (seq === listSeqRef.current) setLoading(false);
+			}
+		},
+		[],
+	);
+
+	const viewDetail = async (transactionId: string) => {
+		const seq = ++detailSeqRef.current;
+		selectedIdRef.current = transactionId;
+		setError(undefined);
+		setLoadingId(transactionId);
+		setShownFavourite((current) =>
+			current?.id === transactionId ? current : undefined,
+		);
 		try {
-			const fresh = await api.getTransaction(id);
-			if (rowSeqRef.current.get(id) === seq && listEpochRef.current === epoch)
-				setTransactions((current) =>
-					current.map((row) => (row.id === id ? fresh : row)),
+			const detail = await api.getTransaction(transactionId);
+			if (seq === detailSeqRef.current) {
+				setSelected(detail);
+				setShownFavourite(undefined);
+			}
+		} catch (e) {
+			if (seq === detailSeqRef.current)
+				setError(
+					errorMessage(e, "The saved transaction detail could not be loaded."),
 				);
-		} catch {
-			// The row stays as the newer read left it; the next load corrects it.
+		} finally {
+			if (seq === detailSeqRef.current) setLoadingId(undefined);
 		}
 	};
 
 	const toggleFavourite = async (transaction: Transaction) => {
+		const isFavourite =
+			shownFavourite?.id === transaction.id
+				? shownFavourite.value
+				: Boolean(transaction.favouritedAt);
 		setError(undefined);
 		setFavouriteSaving(true);
-		// The sequence when this update started. If it has not moved when the response
-		// arrives, no detail read was issued meanwhile and the response is the newest state.
-		const startSeq = detailSeqRef.current;
 		try {
-			const updated = await api.setFavourite(
-				transaction.id,
-				!transaction.favouritedAt,
-			);
-			const newest = detailSeqRef.current === startSeq;
-			if (newest) {
-				// No detail or list read was issued since this update started, so the response
-				// is the newest state of the transaction: show it in the list.
-				setTransactions((current) =>
-					current.map((row) => (row.id === updated.id ? updated : row)),
-				);
-			} else {
-				// A newer read was issued meanwhile. It may already show a correction this
-				// response predates, so the response must not replace the row. A read issued
-				// now follows the commit; it carries every field and replaces the row.
-				void refreshRow(updated.id);
-			}
-			if (selectedIdRef.current === updated.id) {
-				if (newest) {
-					// Newest state: show it and invalidate older pending detail reads.
-					detailSeqRef.current += 1;
-					setLoadingId(undefined);
-					setSelected(updated);
-				} else {
-					// The same reasoning for the detail: a read issued now is the latest request,
-					// so it wins and carries every field.
-					void viewDetail(updated.id);
-				}
-			}
+			const updated = await api.setFavourite(transaction.id, !isFavourite);
+			// The response never writes the list or the detail: it may predate a correction a
+			// newer read has already seen. Reads issued now follow the commit, are the latest of
+			// their kind and carry every field; every older read is dropped by its number.
+			setShownFavourite({
+				id: updated.id,
+				value: Boolean(updated.favouritedAt),
+			});
+			void loadList(filterRef.current, false);
+			if (selectedIdRef.current === updated.id) void viewDetail(updated.id);
 		} catch (e) {
 			if (selectedIdRef.current === transaction.id)
 				setError(errorMessage(e, "The favourite could not be updated."));
@@ -903,64 +920,32 @@ export function TransactionHistoryPage() {
 
 	const applyFilter = async (filter: HistoryFilter) => {
 		detailSeqRef.current += 1;
-		listEpochRef.current += 1;
 		selectedIdRef.current = undefined;
 		setError(undefined);
 		setSelected(undefined);
 		setLoadingId(undefined);
-		setTransactions([]);
-		setLoading(true);
-		setFiltered(isFiltered(filter));
-		try {
-			setTransactions(await api.transactions(filter));
-		} catch (e) {
-			setError(errorMessage(e, "Transaction history could not be loaded."));
-		} finally {
-			setLoading(false);
-		}
+		setShownFavourite(undefined);
+		await loadList(filter, true);
 	};
 
 	useEffect(() => {
 		let active = true;
-		Promise.all([api.accounts(), api.transactions()])
-			.then(
-				([accountRows, transactionRows]) => {
-					if (!active) return;
-					setAccounts(accountRows);
-					setTransactions(transactionRows);
-				},
-				(reason: unknown) => {
-					if (active)
-						setError(
-							errorMessage(reason, "Transaction history could not be loaded."),
-						);
-				},
-			)
-			.finally(() => {
-				if (active) setLoading(false);
-			});
+		api.accounts().then(
+			(accountRows) => {
+				if (active) setAccounts(accountRows);
+			},
+			(reason: unknown) => {
+				if (active)
+					setError(
+						errorMessage(reason, "Transaction history could not be loaded."),
+					);
+			},
+		);
+		void loadList({}, false);
 		return () => {
 			active = false;
 		};
-	}, []);
-
-	const viewDetail = async (transactionId: string) => {
-		const seq = ++detailSeqRef.current;
-		selectedIdRef.current = transactionId;
-		setError(undefined);
-		setLoadingId(transactionId);
-		try {
-			const detail = await api.getTransaction(transactionId);
-			if (seq === detailSeqRef.current) setSelected(detail);
-		} catch (e) {
-			if (seq === detailSeqRef.current)
-				setError(
-					errorMessage(e, "The saved transaction detail could not be loaded."),
-				);
-		} finally {
-			if (seq === detailSeqRef.current) setLoadingId(undefined);
-		}
-	};
+	}, [loadList]);
 
 	const accountName = (id: string) =>
 		accounts.find((account) => account.id === id)?.name ??
@@ -1097,7 +1082,11 @@ export function TransactionHistoryPage() {
 							disabled={favouriteSaving}
 							onClick={() => void toggleFavourite(selected)}
 						>
-							{selected.favouritedAt
+							{(
+								shownFavourite?.id === selected.id
+									? shownFavourite.value
+									: Boolean(selected.favouritedAt)
+							)
 								? "Remove from favourites"
 								: "Mark as favourite"}
 						</button>
