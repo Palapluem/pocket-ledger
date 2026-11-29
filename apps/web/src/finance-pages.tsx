@@ -12,9 +12,11 @@ import {
 	type AccountType,
 	ApiError,
 	api,
+	type HistoryFilter,
 	type Transaction,
 } from "./api";
 import { bangkokToday } from "./finance";
+import { HistoryFilterForm, isFiltered } from "./reports";
 
 const accountTypeLabel: Record<Account["type"], string> = {
 	CASH: "Cash",
@@ -36,6 +38,7 @@ function PageNavigation() {
 			<Link to="/transactions/receive">Receive money</Link>
 			<Link to="/transactions/new">Make a payment or record a charge</Link>
 			<Link to="/transactions">Transaction history</Link>
+			<Link to="/summary">Category summary</Link>
 		</nav>
 	);
 }
@@ -822,6 +825,29 @@ export function TransactionHistoryPage() {
 	const [loading, setLoading] = useState(true);
 	const [loadingId, setLoadingId] = useState<string>();
 	const [error, setError] = useState<string>();
+	const [filtered, setFiltered] = useState(false);
+	// Incremented by every filter change and every detail request. A detail
+	// response only applies while its sequence number is still the latest, so a
+	// stale response cannot show a transaction the active filter excludes, and
+	// the newest detail request always wins.
+	const detailSeqRef = useRef(0);
+
+	const applyFilter = async (filter: HistoryFilter) => {
+		detailSeqRef.current += 1;
+		setError(undefined);
+		setSelected(undefined);
+		setLoadingId(undefined);
+		setTransactions([]);
+		setLoading(true);
+		setFiltered(isFiltered(filter));
+		try {
+			setTransactions(await api.transactions(filter));
+		} catch (e) {
+			setError(errorMessage(e, "Transaction history could not be loaded."));
+		} finally {
+			setLoading(false);
+		}
+	};
 
 	useEffect(() => {
 		let active = true;
@@ -848,16 +874,19 @@ export function TransactionHistoryPage() {
 	}, []);
 
 	const viewDetail = async (transactionId: string) => {
+		const seq = ++detailSeqRef.current;
 		setError(undefined);
 		setLoadingId(transactionId);
 		try {
-			setSelected(await api.getTransaction(transactionId));
+			const detail = await api.getTransaction(transactionId);
+			if (seq === detailSeqRef.current) setSelected(detail);
 		} catch (e) {
-			setError(
-				errorMessage(e, "The saved transaction detail could not be loaded."),
-			);
+			if (seq === detailSeqRef.current)
+				setError(
+					errorMessage(e, "The saved transaction detail could not be loaded."),
+				);
 		} finally {
-			setLoadingId(undefined);
+			if (seq === detailSeqRef.current) setLoadingId(undefined);
 		}
 	};
 
@@ -872,6 +901,13 @@ export function TransactionHistoryPage() {
 				Your saved transactions and their account allocations.
 			</p>
 			<PageNavigation />
+			{accounts.length > 0 && (
+				<HistoryFilterForm
+					accounts={accounts}
+					busy={loading}
+					onApply={applyFilter}
+				/>
+			)}
 			{loading && <p role="status">Loading transaction history…</p>}
 			{error && (
 				<p className="error" role="alert">
@@ -879,7 +915,11 @@ export function TransactionHistoryPage() {
 				</p>
 			)}
 			{!loading && !error && transactions.length === 0 && (
-				<p className="empty-state">No transactions have been recorded yet.</p>
+				<p className="empty-state">
+					{filtered
+						? "No transactions match these filters."
+						: "No transactions have been recorded yet."}
+				</p>
 			)}
 			{transactions.length > 0 && (
 				<table>
@@ -888,6 +928,7 @@ export function TransactionHistoryPage() {
 							<th scope="col">Date</th>
 							<th scope="col">Type</th>
 							<th scope="col">Total</th>
+							<th scope="col">Memo</th>
 							<th scope="col">Details</th>
 						</tr>
 					</thead>
@@ -899,6 +940,7 @@ export function TransactionHistoryPage() {
 									{transaction.form === "RECEIVE" ? "Receive" : "Payment"}
 								</td>
 								<td>฿{transaction.total}</td>
+								<td>{transaction.memo ?? "—"}</td>
 								<td>
 									<button
 										type="button"
