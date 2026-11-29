@@ -551,3 +551,133 @@ describe("TEST-F07-10 / AC-F07-10 corrected_at column", () => {
 		expect(String(after?.created_at)).toBe(String(before?.created_at));
 	});
 });
+
+describe("TEST-F07-12 / AC-F07-12 reads see one version of a corrected transaction", () => {
+	// A second connection takes an ACCESS EXCLUSIVE lock on the allocation table, so a
+	// read blocks exactly when it reaches its allocation query, after it has already read
+	// the transaction (and account) rows. While the read waits, that connection corrects
+	// the charge to 1,500.00 = Dining 900.00 + Groceries 600.00 and commits. Without one
+	// snapshot the read would combine the old 1,200.00 total with the new lines.
+	const OLD = {
+		total: "1200.00",
+		lines: ["700.00", "500.00"],
+		balances: {
+			"Credit card": "700.00",
+			Dining: "700.00",
+			Groceries: "500.00",
+		},
+		expense: "1200.00",
+	};
+	const NEW = {
+		total: "1500.00",
+		lines: ["900.00", "600.00"],
+		balances: {
+			"Credit card": "1000.00",
+			Dining: "900.00",
+			Groceries: "600.00",
+		},
+		expense: "1500.00",
+	};
+	type Version = typeof OLD;
+
+	/** Runs `read` while a correction commits between its transaction and line queries. */
+	const interleave = async (read: () => Promise<Response>) => {
+		const a = f.accounts.userA;
+		let pending: Promise<Response> | undefined;
+		await f.db.transaction(async (tx) => {
+			await tx.execute(
+				sql`lock table transaction_allocations in access exclusive mode`,
+			);
+			pending = read();
+			// Deterministic wait: until the read is blocked on the allocation lock.
+			for (let i = 0; ; i++) {
+				const waiting = (await f.db.execute(
+					sql`select count(*)::int as n from pg_stat_activity
+						where datname = current_database() and wait_event_type = 'Lock'
+						and query ilike '%transaction_allocations%'`,
+				)) as unknown as { n: number }[];
+				if ((waiting[0]?.n ?? 0) > 0) break;
+				if (i > 500)
+					throw new Error("the read never reached the allocation query");
+				await Bun.sleep(10);
+			}
+			const [charge] = await tx
+				.update(schema.transactions)
+				.set({ totalSatang: 150_000n, correctedAt: new Date() })
+				.where(eq(schema.transactions.id, ids.charge))
+				.returning();
+			if (!charge) throw new Error("fixture charge missing");
+			await tx
+				.delete(schema.transactionAllocations)
+				.where(eq(schema.transactionAllocations.transactionId, ids.charge));
+			await tx.insert(schema.transactionAllocations).values([
+				{
+					ownerId: charge.ownerId,
+					transactionId: ids.charge,
+					accountId: a.Dining,
+					amountSatang: 90_000n,
+					position: 0,
+				},
+				{
+					ownerId: charge.ownerId,
+					transactionId: ids.charge,
+					accountId: a.Groceries,
+					amountSatang: 60_000n,
+					position: 1,
+				},
+			]);
+		});
+		if (!pending) throw new Error("the read was not started");
+		const res = await pending;
+		expect(res.status).toBe(200);
+		return res.json();
+	};
+
+	/** The version whose total matches the read; everything else must then match it. */
+	const versionOf = (total: string): Version => {
+		expect([OLD.total, NEW.total]).toContain(total);
+		return total === OLD.total ? OLD : NEW;
+	};
+	const amounts = (t: Tx) => t.allocations.map((l) => l.amount);
+	const byName = (rows: { name: string; balance: string }[]) =>
+		Object.fromEntries(rows.map((r) => [r.name, r.balance]));
+
+	test("transaction detail returns one complete version", async () => {
+		const body = (await interleave(() =>
+			f.send("GET", `/api/transactions/${ids.charge}`, { cookie: alice }),
+		)) as Tx;
+		expect(amounts(body)).toEqual(versionOf(body.total).lines);
+	});
+
+	test("transaction history returns one complete version", async () => {
+		const history = (await interleave(() =>
+			f.send("GET", "/api/transactions", { cookie: alice }),
+		)) as Tx[];
+		const charge = history.find((t) => t.id === ids.charge) as Tx;
+		expect(amounts(charge)).toEqual(versionOf(charge.total).lines);
+	});
+
+	test("account balances come from one version", async () => {
+		const balances = byName(
+			(await interleave(() =>
+				f.send("GET", "/api/accounts", { cookie: alice }),
+			)) as { name: string; balance: string }[],
+		);
+		const version =
+			balances["Credit card"] === OLD.balances["Credit card"] ? OLD : NEW;
+		expect(balances).toMatchObject({
+			...version.balances,
+			Bank: "29500.00",
+			Salary: "20000.00",
+		});
+	});
+
+	test("the summary's expense and balances come from one version", async () => {
+		const body = (await interleave(() =>
+			f.send("GET", "/api/summary", { cookie: alice }),
+		)) as { expense: string; accounts: { name: string; balance: string }[] };
+		const version = body.expense === OLD.expense ? OLD : NEW;
+		expect(body.expense).toBe(version.expense);
+		expect(byName(body.accounts)).toMatchObject(version.balances);
+	});
+});
