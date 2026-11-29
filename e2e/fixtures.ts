@@ -30,6 +30,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-limit-pass",
 	},
+	/** Used only by the Sprint 2 F-06 history filter and summary journey. */
+	reporter: {
+		email: "fay@e2e.test",
+		displayName: "Fay",
+		role: "user" as const,
+		password: "e2e-reporter-pass",
+	},
 	/** Used only by the Lab 5 live-check receipt test (scripts/live-check.ts). */
 	receipt: {
 		email: "rex@e2e.test",
