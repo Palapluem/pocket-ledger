@@ -409,14 +409,15 @@ describe("S2-F03-STS-09 / S2-F03-AC-09 database constraints and seed rerun", () 
 		["an empty name", ""],
 	])("the database rejects %s", async (_label, name) => {
 		const ownerId = await ownerA();
-		await expect(
-			f.db.insert(schema.accounts).values({
+		// A Drizzle query is a thenable, not a Promise: run it inside an async function.
+		const insert = async () =>
+			await f.db.insert(schema.accounts).values({
 				ownerId,
 				key: `direct-${crypto.randomUUID()}`,
 				name,
 				type: "CASH",
-			}),
-		).rejects.toThrow();
+			});
+		await expect(insert()).rejects.toThrow();
 	});
 
 	test("rerunning the seed with a missing starter whose name the owner now uses keeps every account", async () => {
