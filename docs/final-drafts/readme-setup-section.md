@@ -22,7 +22,7 @@ bun install --frozen-lockfile          # ✅
 | --- | --- | --- |
 | `DATABASE_URL` | server, migrate, seed | PostgreSQL connection string |
 | `JWT_SECRET` | server | at least 32 bytes; `openssl rand -hex 32` |
-| `CORS_ORIGIN` | server | exact browser origin; writes from any other origin are refused |
+| `CORS_ORIGIN` | server | exact browser origin of the web client; the current build refuses writes from any other origin |
 | `COOKIE_SECURE` | server | `true` under HTTPS |
 | `PORT` | server | default 3000 |
 | `WEB_DIST_DIR` | server | built web client to serve from the same origin |
@@ -33,6 +33,8 @@ bun install --frozen-lockfile          # ✅
 | `SEED_USERS_JSON` | seed | JSON array of `{email, displayName, role, password}`; `role` is `user` or `administrator` |
 | `TEST_DATABASE_URL`, `TEST_DB_PASSWORD` | tests | disposable database only |
 | `POSTGRES_PASSWORD` | Compose | local database password |
+
+Known limitation: the formal Origin/CSRF policy deferred (D-05 in `docs/decisions.md`; PR #24 closed unmerged). The origin check above is current implementation behaviour, not an adopted team policy.
 
 Never commit `.env`. **Bun does not load `.env` for source runs here** (`bunfig.toml` sets `env = false`; ✅ confirmed): export the variables in your shell. Docker Compose does read `.env`.
 

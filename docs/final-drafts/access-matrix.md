@@ -34,7 +34,7 @@ Static routes (`GET /*`) serve the built web client only.
 ## Notes
 
 - Guards: `requireAdmin` in `apps/server/src/app.ts`; `requireUser` in `finance.ts` and `accounts.ts`; an inline check in `reports.ts`. Financial queries filter by owner.
-- The exact-Origin guard applies to every `POST`, `PUT`, `PATCH`, `DELETE`. D-05 does not yet adopt it as policy (Issue #76).
+- Current implementation behaviour: every `POST`, `PUT`, `PATCH` and `DELETE` with a different or missing Origin is rejected `403 FORBIDDEN_ORIGIN`. The formal Origin/CSRF policy deferred (D-05 in `docs/decisions.md`; PR #24 closed unmerged); this check is not an adopted team policy.
 - Accepted limitation: a token stays valid up to 1 hour after sign-out or disabling (D-05). Not exercised by this probe.
 - The "last enabled administrator" safeguard is covered by repository tests, not by this probe.
 - Suggested small follow-up: add anonymous and Administrator tests for `GET /api/accounts/:id` and `PUT …/opening-balance`.

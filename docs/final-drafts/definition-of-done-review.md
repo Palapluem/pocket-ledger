@@ -6,8 +6,8 @@ Draft, 3 December 2026. Assessed code `48ff93b` (deployed). Status words: **MET*
 
 | # | Criterion | Status | Evidence | What closes it |
 | --- | --- | --- | --- | --- |
-| 1 | Applicable decisions agreed before dependent work | PARTIAL | D-01 to D-04, D-06 to D-09 recorded; D-05 request protection deferred; favourite model not in `decisions.md`; four items open in Issue #76 | Answer #76; record decisions |
-| 2 | Required behaviour complete across Sprints 1 to 3 | **NOT MET** | F-01 to F-08 and D-08 implemented; monthly report not built; F-02 later scope undefined | #76, then build or approved descope |
+| 1 | Applicable decisions agreed before dependent work | PARTIAL | D-01 to D-04 and D-06 to D-09 recorded; D-05 settled, with the formal Origin/CSRF policy deferred; favourite model not in `decisions.md`; three outcomes (F-06 monthly report, F-02, D1) not yet recorded (Issue #76) | Record the three agreed outcomes, citing the approval |
+| 2 | Required behaviour complete across Sprints 1 to 3 | **NOT MET** | F-01 to F-08 and D-08 implemented; monthly report (AC-S3-R-01 to 04, still in the Sprint 3 contract) **INCOMPLETE**; F-02 later scope has no contract. No agreed outcome for either is recorded | Record outcomes (#76); change contracts only on a recorded approval; the report stays incomplete unless delivered |
 | 3 | Automated/regression tests pass with meaningful assertions, none disabled | MET for `48ff93b` | 3 Dec clean clone: server 268 pass / 0 fail, browser 28 passed; earlier same day 268 / 28; CI run 46260171873; no `.skip`/`.only`/`.todo` found. Author-run and CI | Repeat on final commit |
 | 4 | Build, types, lint, migrations consistent | MET for `48ff93b` | `check-types`, Biome, web build, Docker/Compose build, `db:generate` "No schema changes" (3 Dec) | Repeat on final commit |
 | 5 | Red-before-green kept for a financial rule and an access restriction | MET (as recorded) | e.g. D-08 `cf24c9a` → `e6ee2e7`; F-07 `3c96f0e`; F-03 `45424eb`/`74a1d51`. Red runs were not re-executed in this review | Pick excerpts for the PDF |
@@ -37,5 +37,5 @@ Draft, 3 December 2026. Assessed code `48ff93b` (deployed). Status words: **MET*
 ## Blockers, plainly
 
 1. No independent UAT of Sprint 2/3.
-2. Monthly report and F-02 scope undecided.
+2. Monthly report incomplete; its outcome and the F-02 outcome are not recorded (Issue #76).
 3. Final commit, tag and deployment do not exist yet.

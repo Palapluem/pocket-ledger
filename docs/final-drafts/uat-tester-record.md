@@ -24,7 +24,7 @@ Completed by the **UAT team only**. Cases are in [`uat-instructions-final.md`](u
 | UAT2-06 | | | UAT-A | | | | |
 | UAT2-07 | | | UAT-A, UAT-B, UAT-ADMIN | | | | |
 | UAT2-08 (steps 1 to 8) | | | UAT-R, UAT-A | | | | |
-| UAT2-08 step 9 (restart) | | | UAT-R, UAT-A | | | | |
+| UAT2-08 step 9 (optional restart) | | | UAT-R, UAT-A | | | | |
 
 ## Defect report (one per failure)
 
@@ -65,10 +65,11 @@ Completed by the **UAT team only**. Cases are in [`uat-instructions-final.md`](u
 | --- | --- |
 | Decision | Accepted / Accepted with documented minor limitations / Not Accepted |
 | Release tested (commit) | |
+| Not covered by this decision | Monthly report (AC-S3-R-01 to AC-S3-R-04): INCOMPLETE, not tested, not accepted |
 | Testers and team | |
 | Date | |
 | Counts (PASS / FAIL / BLOCKED / NOT RUN) | |
 | Open defects and limitations accepted | |
 | Reasons and conditions | |
 
-Rule: **Not Accepted** if a Critical or Major defect is unresolved or not re-tested, or if UAT2-01 to UAT2-08 (steps 1 to 8) include a BLOCKED or NOT RUN case. Acceptance applies only to the commit and scope recorded here.
+Rule: **Not Accepted** if a Critical or Major defect is unresolved or not re-tested, or if UAT2-01 to UAT2-08 (steps 1 to 8) include a BLOCKED or NOT RUN case. Step 9 is optional and does not count. Acceptance applies only to the commit and scope recorded here; it never covers the incomplete monthly report.
