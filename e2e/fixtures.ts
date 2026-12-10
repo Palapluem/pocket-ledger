@@ -72,6 +72,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-guard-pass",
 	},
+	/** Used only by the NFR-03 new-screen layout journey (R11). */
+	layout: {
+		email: "lia@e2e.test",
+		displayName: "Lia",
+		role: "user" as const,
+		password: "e2e-layout-pass",
+	},
 	/** Used only by the Sprint 3 monthly report journey (TEST-S3-R-04). */
 	monthly: {
 		email: "mona@e2e.test",
