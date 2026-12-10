@@ -65,6 +65,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-accounts-pass",
 	},
+	/** Used only by the BR-13 correction and duplicate submission-safety journeys (R10). */
+	guard: {
+		email: "gus@e2e.test",
+		displayName: "Gus",
+		role: "user" as const,
+		password: "e2e-guard-pass",
+	},
 	/** Used only by the Sprint 3 monthly report journey (TEST-S3-R-04). */
 	monthly: {
 		email: "mona@e2e.test",
