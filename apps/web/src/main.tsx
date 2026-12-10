@@ -20,7 +20,7 @@ import {
 	ReceiveMoneyPage,
 	TransactionHistoryPage,
 } from "./finance-pages";
-import { CategorySummaryPage } from "./reports";
+import { CategorySummaryPage, MonthlyReportPage } from "./reports";
 import "./styles.css";
 
 function Footer() {
@@ -188,6 +188,7 @@ function OverviewPage() {
 						</Link>
 						<Link to="/transactions">Transaction history</Link>
 						<Link to="/summary">Category summary</Link>
+						<Link to="/report">Monthly report</Link>
 					</>
 				)}
 				<SignOutButton />
@@ -230,6 +231,13 @@ const categorySummaryRoute = createRoute({
 	path: "/summary",
 	beforeLoad: requireFinancialUser,
 	component: CategorySummaryPage,
+});
+
+const monthlyReportRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/report",
+	beforeLoad: requireFinancialUser,
+	component: MonthlyReportPage,
 });
 
 const adminRoute = createRoute({
@@ -466,6 +474,7 @@ const router = createRouter({
 		duplicateTransactionRoute,
 		favouritesRoute,
 		categorySummaryRoute,
+		monthlyReportRoute,
 	]),
 });
 

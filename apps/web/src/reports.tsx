@@ -8,6 +8,7 @@ import {
 	type CategorySummary,
 	type CategoryTotal,
 	type HistoryFilter,
+	type MonthlyReport,
 } from "./api";
 import { bangkokToday, money } from "./finance";
 
@@ -221,6 +222,123 @@ export function CategorySummaryPage() {
 					</p>
 					<CategoryTable caption="Income by account" group={summary.income} />
 					<CategoryTable caption="Expense by account" group={summary.expense} />
+				</>
+			)}
+		</section>
+	);
+}
+
+function ReportTable(props: {
+	caption: string;
+	rows: MonthlyReport["expenseByAccount"];
+}) {
+	return (
+		<table>
+			<caption>{props.caption}</caption>
+			<thead>
+				<tr>
+					<th scope="col">Account</th>
+					<th scope="col">Amount</th>
+				</tr>
+			</thead>
+			<tbody>
+				{props.rows.length === 0 && (
+					<tr>
+						<td colSpan={2}>No activity this month.</td>
+					</tr>
+				)}
+				{props.rows.map((r) => (
+					<tr key={r.accountId}>
+						<td>{r.name}</td>
+						<td>{money(r.amount)}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	);
+}
+
+export function MonthlyReportPage() {
+	const [month, setMonth] = useState(() => bangkokToday().slice(0, 7));
+	const [report, setReport] = useState<MonthlyReport>();
+	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string>();
+
+	const show = async (event: FormEvent) => {
+		event.preventDefault();
+		setError(undefined);
+		setReport(undefined);
+		setLoading(true);
+		try {
+			setReport(await api.monthlyReport(month));
+		} catch (e) {
+			setError(
+				e instanceof ApiError
+					? e.message
+					: "The monthly report could not be loaded.",
+			);
+		} finally {
+			setLoading(false);
+		}
+	};
+
+	return (
+		<section className="card wide financial-page">
+			<h1>Monthly report</h1>
+			<p className="muted">
+				Income, expense and net for one month, compared with the previous month.
+			</p>
+			<nav className="row page-navigation" aria-label="Financial pages">
+				<Link to="/overview">Overview</Link>
+				<Link to="/summary">Category summary</Link>
+			</nav>
+			<form className="row" onSubmit={show}>
+				<label>
+					Month
+					<input
+						type="month"
+						required
+						value={month}
+						max={bangkokToday().slice(0, 7)}
+						onChange={(e) => setMonth(e.target.value)}
+					/>
+				</label>
+				<button type="submit" disabled={loading}>
+					{loading ? "Loading…" : "Show report"}
+				</button>
+			</form>
+			{loading && <p role="status">Loading monthly report…</p>}
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+			{report && (
+				<>
+					<p role="status">Report for {report.month}.</p>
+					<p>
+						Income{" "}
+						<strong data-testid="report-income">{money(report.income)}</strong>{" "}
+						(previous month {money(report.previous.income)})
+					</p>
+					<p>
+						Expense{" "}
+						<strong data-testid="report-expense">
+							{money(report.expense)}
+						</strong>{" "}
+						(previous month {money(report.previous.expense)})
+					</p>
+					<p>
+						Net <strong data-testid="report-net">{money(report.net)}</strong>
+					</p>
+					<ReportTable
+						caption="Income by account"
+						rows={report.incomeByAccount}
+					/>
+					<ReportTable
+						caption="Expense by account"
+						rows={report.expenseByAccount}
+					/>
 				</>
 			)}
 		</section>
