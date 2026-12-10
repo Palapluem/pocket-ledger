@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
-import { cardCharge, financeFixture, repayment, salary } from "./finance-helpers";
+import {
+	cardCharge,
+	financeFixture,
+	repayment,
+	salary,
+} from "./finance-helpers";
 
 /** Sprint 3 monthly report (docs/sprints/sprint-3/contract.md, AC-S3-R-01 to AC-S3-R-03). */
 
