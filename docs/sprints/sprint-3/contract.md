@@ -77,7 +77,7 @@ Interface (**open for confirmation**: "a favourite is a flag on a saved transact
 | AC-F08-20 | On the history page, a favourite update response never writes a list row or the detail. After a successful update the list and, if selected, the detail are read again; only the latest-issued read of each kind is applied, so a favourite response that arrives after a newer list read of the same transaction (total and memo corrected) does not put the old total or memo back | FR-11; NFR-02 | TEST-F08-20 |
 | AC-F08-21 | A filter read that captured the old row and is still in flight when the favourite update succeeds is dropped when it arrives; the list keeps the fresh row from the later read | FR-11; NFR-02 | TEST-F08-21 |
 
-## F-06 report polish (Sprint 3 part) — planned
+## F-06 report polish (Sprint 3 part) — implemented on `feature/s3-monthly-report` (review pending)
 
 User goal: understand a month's money at a glance after Sprint 2's history filter and category summary.
 
@@ -86,6 +86,8 @@ Proposed interface (depends on the Sprint 2 F-06 work on `sprint-2-staging`; the
 - API: `GET /api/reports/monthly?month=YYYY-MM` (User only; 401/403; a malformed or future month is `400 INVALID_RANGE`). Response `{ month, income, expense, net, previous: { income, expense }, expenseByAccount: [{ accountId, name, amount }], incomeByAccount: [...] }`. Amounts are two-decimal strings (D-03); the month uses Asia/Bangkok calendar dates (D-04); `net = income − expense`; category rows are ordered by amount descending, then name. Opening balances, transfers, borrowing and repayments are excluded as in the F-06 summary.
 - UI: a **Monthly report** page with a month picker (default: current Bangkok month), the totals with the change from the previous month, and per-category tables. Loading, empty-month and load-failure states; it fits the target widths and is keyboard-usable (TEST-25 style). No chart library is required.
 - Data: none (derived from transactions).
+
+Implementation decisions to confirm in review: category rows list only accounts with a non-zero amount in the month (a month without activity returns empty lists); the report UI is at `/report` ("Monthly report" link on the overview); `previous` is the calendar month before `month`; any repeated or unknown query parameter is `400 INVALID_RANGE`.
 
 | AC | Observable expected outcome | Requirements | STS |
 | --- | --- | --- | --- |
@@ -115,7 +117,7 @@ Fixture: the Sprint 1 independent fixture (`apps/server/tests/finance-helpers.ts
 | TEST-F08-19 / AC-F08-19 / E; `e2e/sprint-3/selection-race.spec.ts` | Dedicated E2E User records charges A and B; View A; Mark as favourite with the PUT response held after the server committed it; correct A through the API (memo `Corrected memo`); View A again; release the PUT response | The detail shows `Corrected memo` and Remove from favourites | Implemented and tested (merged PR #66) |
 | TEST-F08-20 / AC-F08-20 / E; `e2e/sprint-3/selection-race.spec.ts` | Dedicated E2E User records charges A and B; View A; Mark as favourite with the PUT response held after the server committed it; correct A through the API (total 295.00, memo `List memo`); Apply filters to re-read the list; release the PUT response | The row for A still shows 295.00 and `List memo`; no row shows the old 290.00 | Implemented and tested (merged PR #66) |
 | TEST-F08-21 / AC-F08-21 / E; `e2e/sprint-3/selection-race.spec.ts` | Dedicated E2E User records charges A (300.00) and B; View A; Mark as favourite with the PUT response held after the commit; Apply filters with that GET response held after the server read it (old row); correct A through the API (total 305.00, memo `Refreshed memo`); release the PUT response; then release the held filter response | After the PUT response the list shows 305.00 and `Refreshed memo`; after the old filter response is released the row is unchanged and no 300.00 row appears | Implemented and tested (merged PR #66) |
-| TEST-S3-R-01 to TEST-S3-R-04 / AC-S3-R-01 to AC-S3-R-04 / I+E; `apps/server/tests/reports.api.test.ts`, `e2e/sprint-3/report.spec.ts` | As in the AC table | As in the AC table | Planned; NOT WRITTEN |
+| TEST-S3-R-01 to TEST-S3-R-04 / AC-S3-R-01 to AC-S3-R-04 / I+E; `apps/server/tests/reports.api.test.ts`, `e2e/sprint-3/report.spec.ts` | As in the AC table | As in the AC table | Implemented locally (author-run, 28 Nov-onward revision): red `e0d6f2f` (API, 0 pass / 10 fail) and `5ec14b7` (E2E, 1 fail); green `af9643e` and `c0d6f3d`; full server 278 pass / 0 fail, E2E 29 passed. Not yet reviewed, merged or released |
 
 Red-before-green note for the duplicate: the duplicate adds no server code; it saves through the existing POST. TEST-F08-01 to TEST-F08-03 therefore guard existing server behavior and are expected to **pass** on the red commit; they are written first so the duplicate's server-side guarantees are fixed before the UI. The red evidence for the new behavior is TEST-F08-04, which must fail on the red commit because the Duplicate action does not exist.
 
