@@ -101,6 +101,8 @@ describe("TEST-S3-R-02 / AC-S3-R-02 boundaries and validation", () => {
 		["full date", "?month=2026-11-01"],
 		["future month", "?month=2099-01"],
 		["repeated", "?month=2026-11&month=2026-10"],
+		["unknown key beside a valid month", "?month=2026-11&extra=1"],
+		["unknown key only", "?foo=bar"],
 	])("%s is 400 INVALID_RANGE", async (_name, query) => {
 		const { status, body } = await report(query);
 		expect(status).toBe(400);
