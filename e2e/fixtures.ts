@@ -65,6 +65,13 @@ export const E2E_USERS = {
 		role: "user" as const,
 		password: "e2e-accounts-pass",
 	},
+	/** Used only by the Sprint 3 monthly report journey (TEST-S3-R-04). */
+	monthly: {
+		email: "mona@e2e.test",
+		displayName: "Mona",
+		role: "user" as const,
+		password: "e2e-monthly-pass",
+	},
 	/** Used only by the Sprint 2 F-06 history filter and summary journey. */
 	reporter: {
 		email: "gia@e2e.test",
