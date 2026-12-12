@@ -3,7 +3,7 @@ import { schema } from "@pocket-ledger/db";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import { Elysia } from "elysia";
 
-import { formatAmount, isCalendarDate } from "./money";
+import { bangkokToday, formatAmount, isCalendarDate } from "./money";
 import { readSnapshot } from "./snapshot";
 
 /** Sprint 2 F-06 reporting (contract docs/sprints/sprint-2/f06-history-and-summaries.md). */
@@ -107,6 +107,23 @@ export function matchesHistory(filter: HistoryFilter, t: HistoryCandidate) {
 	return true;
 }
 
+/** First and last calendar date of a YYYY-MM month, and the previous month's. */
+function monthRange(month: string) {
+	const [y, m] = month.split("-").map(Number) as [number, number];
+	const day = (year: number, mon: number, d: number) =>
+		new Date(Date.UTC(year, mon - 1, d)).toISOString().slice(0, 10);
+	const range = (year: number, mon: number) => ({
+		from: day(year, mon, 1),
+		to: day(year, mon + 1, 0),
+	});
+	return {
+		current: range(y, m),
+		previous: m === 1 ? range(y - 1, 12) : range(y, m - 1),
+	};
+}
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 /** Category summary: per Income/Expense account allocation totals, owner-scoped. */
 export function reportRoutes(deps: {
 	db: Database;
@@ -118,82 +135,204 @@ export function reportRoutes(deps: {
 	const { accounts, transactions: txns } = schema;
 	const lines = schema.transactionAllocations;
 
-	return new Elysia().get("/api/summary/categories", async ({ request }) => {
-		const identity = await identify(request);
-		if (!identity)
-			return failure(401, "UNAUTHENTICATED", "Sign in to continue.");
-		if (identity.role !== "user")
-			return failure(
-				403,
-				"FORBIDDEN",
-				"You do not have access to this operation.",
-			);
-		const url = new URL(request.url);
-		const from = url.searchParams.get("from");
-		const to = url.searchParams.get("to");
-		if (!isCalendarDate(from) || !isCalendarDate(to) || from > to)
-			return failure(
-				400,
-				"INVALID_RANGE",
-				"Give both from and to as YYYY-MM-DD with from on or before to.",
-			);
-
-		// One snapshot for the account list and the line totals, so a correction that
-		// commits meanwhile is wholly visible or wholly invisible (F-07, AC-F07-12).
-		const { owned, rows } = await readSnapshot(db, async (q) => {
-			const owned = await q
-				.select({ id: accounts.id, name: accounts.name, type: accounts.type })
-				.from(accounts)
-				.where(
-					and(
-						eq(accounts.ownerId, identity.id),
-						inArray(accounts.type, ["INCOME", "EXPENSE"]),
-					),
-				)
-				.orderBy(asc(accounts.name), asc(accounts.id));
-			// Owner scope on both tables before aggregation; the range is inclusive (D-04).
-			const rows = await q
-				.select({ accountId: lines.accountId, amount: lines.amountSatang })
-				.from(lines)
-				.innerJoin(txns, eq(txns.id, lines.transactionId))
-				.where(
-					and(
-						eq(lines.ownerId, identity.id),
-						eq(txns.ownerId, identity.id),
-						gte(txns.occurredOn, from),
-						lte(txns.occurredOn, to),
-					),
+	const summary = new Elysia().get(
+		"/api/summary/categories",
+		async ({ request }) => {
+			const identity = await identify(request);
+			if (!identity)
+				return failure(401, "UNAUTHENTICATED", "Sign in to continue.");
+			if (identity.role !== "user")
+				return failure(
+					403,
+					"FORBIDDEN",
+					"You do not have access to this operation.",
 				);
-			return { owned, rows };
-		});
-		const totals = new Map<string, { satang: bigint; lines: number }>();
-		for (const row of rows) {
-			const current = totals.get(row.accountId) ?? { satang: 0n, lines: 0 };
-			current.satang += row.amount;
-			current.lines += 1;
-			totals.set(row.accountId, current);
-		}
-		const group = (type: "INCOME" | "EXPENSE") => {
-			let total = 0n;
-			const list = owned
-				.filter((a) => a.type === type)
-				.map((a) => {
-					const t = totals.get(a.id) ?? { satang: 0n, lines: 0 };
-					total += t.satang;
-					return {
+			const url = new URL(request.url);
+			const from = url.searchParams.get("from");
+			const to = url.searchParams.get("to");
+			if (!isCalendarDate(from) || !isCalendarDate(to) || from > to)
+				return failure(
+					400,
+					"INVALID_RANGE",
+					"Give both from and to as YYYY-MM-DD with from on or before to.",
+				);
+
+			// One snapshot for the account list and the line totals, so a correction that
+			// commits meanwhile is wholly visible or wholly invisible (F-07, AC-F07-12).
+			const { owned, rows } = await readSnapshot(db, async (q) => {
+				const owned = await q
+					.select({ id: accounts.id, name: accounts.name, type: accounts.type })
+					.from(accounts)
+					.where(
+						and(
+							eq(accounts.ownerId, identity.id),
+							inArray(accounts.type, ["INCOME", "EXPENSE"]),
+						),
+					)
+					.orderBy(asc(accounts.name), asc(accounts.id));
+				// Owner scope on both tables before aggregation; the range is inclusive (D-04).
+				const rows = await q
+					.select({ accountId: lines.accountId, amount: lines.amountSatang })
+					.from(lines)
+					.innerJoin(txns, eq(txns.id, lines.transactionId))
+					.where(
+						and(
+							eq(lines.ownerId, identity.id),
+							eq(txns.ownerId, identity.id),
+							gte(txns.occurredOn, from),
+							lte(txns.occurredOn, to),
+						),
+					);
+				return { owned, rows };
+			});
+			const totals = new Map<string, { satang: bigint; lines: number }>();
+			for (const row of rows) {
+				const current = totals.get(row.accountId) ?? { satang: 0n, lines: 0 };
+				current.satang += row.amount;
+				current.lines += 1;
+				totals.set(row.accountId, current);
+			}
+			const group = (type: "INCOME" | "EXPENSE") => {
+				let total = 0n;
+				const list = owned
+					.filter((a) => a.type === type)
+					.map((a) => {
+						const t = totals.get(a.id) ?? { satang: 0n, lines: 0 };
+						total += t.satang;
+						return {
+							accountId: a.id,
+							name: a.name,
+							total: formatAmount(t.satang),
+							lines: t.lines,
+						};
+					});
+				return { total: formatAmount(total), accounts: list };
+			};
+			return json(200, {
+				from,
+				to,
+				income: group("INCOME"),
+				expense: group("EXPENSE"),
+			});
+		},
+	);
+
+	const monthly = new Elysia().get(
+		"/api/reports/monthly",
+		async ({ request }) => {
+			const identity = await identify(request);
+			if (!identity)
+				return failure(401, "UNAUTHENTICATED", "Sign in to continue.");
+			if (identity.role !== "user")
+				return failure(
+					403,
+					"FORBIDDEN",
+					"You do not have access to this operation.",
+				);
+			const params = new URL(request.url).searchParams;
+			const all = params.getAll("month");
+			const month = all[0];
+			if (
+				all.length !== 1 ||
+				[...params.keys()].some((k) => k !== "month") ||
+				!month ||
+				!MONTH.test(month) ||
+				month > bangkokToday().slice(0, 7)
+			)
+				return failure(
+					400,
+					"INVALID_RANGE",
+					"Give month as YYYY-MM, not later than the current month.",
+				);
+			const { current, previous } = monthRange(month);
+			const { owned, rows } = await readSnapshot(db, async (q) => {
+				const owned = await q
+					.select({ id: accounts.id, name: accounts.name, type: accounts.type })
+					.from(accounts)
+					.where(
+						and(
+							eq(accounts.ownerId, identity.id),
+							inArray(accounts.type, ["INCOME", "EXPENSE"]),
+						),
+					);
+				const rows = await q
+					.select({
+						accountId: lines.accountId,
+						amount: lines.amountSatang,
+						on: txns.occurredOn,
+					})
+					.from(lines)
+					.innerJoin(txns, eq(txns.id, lines.transactionId))
+					.where(
+						and(
+							eq(lines.ownerId, identity.id),
+							eq(txns.ownerId, identity.id),
+							gte(txns.occurredOn, previous.from),
+							lte(txns.occurredOn, current.to),
+						),
+					);
+				return { owned, rows };
+			});
+			const type = new Map(owned.map((a) => [a.id, a.type]));
+			const sums = (from: string, to: string) => {
+				const byAccount = new Map<string, bigint>();
+				let income = 0n;
+				let expense = 0n;
+				for (const r of rows) {
+					if (r.on < from || r.on > to) continue;
+					const t = type.get(r.accountId);
+					if (t === "INCOME") income += r.amount;
+					else if (t === "EXPENSE") expense += r.amount;
+					else continue;
+					byAccount.set(
+						r.accountId,
+						(byAccount.get(r.accountId) ?? 0n) + r.amount,
+					);
+				}
+				return { byAccount, income, expense };
+			};
+			const now = sums(current.from, current.to);
+			const before = sums(previous.from, previous.to);
+			const list = (kind: "INCOME" | "EXPENSE") =>
+				owned
+					.filter(
+						(a) => a.type === kind && (now.byAccount.get(a.id) ?? 0n) > 0n,
+					)
+					.map((a) => ({
+						id: a.id,
+						name: a.name,
+						v: now.byAccount.get(a.id) ?? 0n,
+					}))
+					.sort((x, y) =>
+						x.v === y.v
+							? x.name < y.name
+								? -1
+								: x.name > y.name
+									? 1
+									: 0
+							: x.v > y.v
+								? -1
+								: 1,
+					)
+					.map((a) => ({
 						accountId: a.id,
 						name: a.name,
-						total: formatAmount(t.satang),
-						lines: t.lines,
-					};
-				});
-			return { total: formatAmount(total), accounts: list };
-		};
-		return json(200, {
-			from,
-			to,
-			income: group("INCOME"),
-			expense: group("EXPENSE"),
-		});
-	});
+						amount: formatAmount(a.v),
+					}));
+			return json(200, {
+				month,
+				income: formatAmount(now.income),
+				expense: formatAmount(now.expense),
+				net: formatAmount(now.income - now.expense),
+				previous: {
+					income: formatAmount(before.income),
+					expense: formatAmount(before.expense),
+				},
+				incomeByAccount: list("INCOME"),
+				expenseByAccount: list("EXPENSE"),
+			});
+		},
+	);
+
+	return new Elysia().use(summary).use(monthly);
 }
