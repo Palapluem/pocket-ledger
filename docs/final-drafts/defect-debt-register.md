@@ -15,13 +15,13 @@ No accepted Lab 6 defect: Pockit's recorded decision for Sprint 1 (`37593da`) re
 
 | ID | Severity if left | Item | Status | Next action |
 | --- | --- | --- | --- | --- |
-| G1 | Major if absent from final release | Monthly report (AC-S3-R-01 to 04) | PR #79 merged into `sprint-2-staging` at `1d405c6` on 13 December 2026 (+07). [staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294) passed. Final main release and deployment pending. | Verify on the assessed release |
+| G1 | Major if absent from final release | Monthly report (AC-S3-R-01 to 04) | PR #79 merged into `sprint-2-staging` at `1d405c6` on 13 December 2026 (+07). [staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294) passed. Released to `main` as `f04fdde` (release PR #83) and deployed as revision `pocket-ledger-00009-8qz` on 13 December 2026 (the final-revision post-deployment check and a production check of the monthly report were not run). | Verify on the assessed release |
 | G2 | TBC | F-02 "remaining access-management details": unspecified | **INCOMPLETE**; outcome not recorded | Record the agreed outcome (Issue #76) |
 | G3 | Major | No independent UAT of Sprint 2/3 or D-08; no independent access case at all (UAT-04/05 withdrawn) | **NOT RUN** | Send the final UAT pack |
 | G4 | Minor | BR-13 guard for correction and duplicate | PASS on `1d405c6` ([staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294)) | Repeat on final main |
 | G5 | Minor | NFR-03 widths and keyboard checks | Original R11 PASS on `1d405c6` ([staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294)). The follow-up checks Tab focus on named actions and adds Receive money | Use follow-up CI evidence and repeat on final main |
 | G6 | Minor | No repository test for anonymous/Administrator on `GET /api/accounts/:id` and `PUT …/opening-balance` (author probe: 401/403) | Test gap | Add tests |
-| G7 | Minor | Persistence after restart not re-checked on the final release (Sprint 2 data survived redeploy 00007 → 00008, author-run `verify` 20/20) | **NOT RUN** on final | Run after final deploy |
+| G7 | Minor | Persistence after restart not re-checked on the final release (Sprint 2 data survived redeploy 00007 → 00008, author-run `verify` 20/20) | **NOT RUN** on `f04fdde` (revision `pocket-ledger-00009-8qz`) | Run, or state that it was not run |
 
 ## 3. Accepted limitations and technical debt
 
