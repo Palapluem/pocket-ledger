@@ -20,7 +20,7 @@ Updated 13 December 2026: rows 1, 2, 7 and 11 and the notes now cite `main` `f04
 | 12 | Durable data after restart/redeployment | PARTIAL | Lab 5 restart and redeploys (S1); S2 data across redeploy (author-run); local Compose down/up kept a record (3 Dec) | Restart check on final release |
 | 13 | Reproducible setup, configuration examples, migrate/seed, build/test/deploy | PARTIAL | `.env.example`, Dockerfile, Compose, runbook exist; verified commands are only in the [draft](readme-setup-section.md); deploy and cloud setup not re-run | Merge README section |
 | 14 | Documents describe the released behaviour | PARTIAL | Documents exist but are "Draft" with stale statements | Final documentation PR |
-| 15 | Immutable release, final test version, known incomplete work recorded; no secrets | NOT MET (not due yet) | No tag; final commit not chosen | After code freeze |
+| 15 | Immutable release, final test version, known incomplete work recorded; no secrets | PARTIAL | Final commit `f04fdde` (release PR #83) is deployed (Deploy run 49092696089, revision `pocket-ledger-00009-8qz`) and its TEST-27 is recorded in `docs/sprints/sprint-1/tests.md`. No immutable tag is recorded here; the final-revision post-deployment check was not run; independent acceptance is pending | Record the tag if one is created; run or state the post-deployment check; independent UAT |
 
 ## Sprint 3 contract DoD
 
@@ -30,12 +30,12 @@ Updated 13 December 2026: rows 1, 2, 7 and 11 and the notes now cite `main` `f04
 | Red-before-green and green checks on PR head | MET for F-08 (as recorded) |
 | Reviewed PRs with Development links | PARTIAL: #70 and #72 show no closing-issue link |
 | Lab 6 findings reconciled | MET: 0 accepted defects (partner's record) |
-| Sprint 1 and 2 suites pass on the final version; TEST-27 rerun | NOT RUN on a final version |
+| Sprint 1 and 2 suites pass on the final version; TEST-27 rerun | PASS on `f04fdde` as developer verification (not independent UAT): the clean-checkout TEST-27 is recorded in `docs/sprints/sprint-1/tests.md` (server 282 pass / 0 fail, E2E 32 passed), and Wisit's later rerun from a clean clone (Bun 1.4.4, PostgreSQL 18.7) gave the same server and E2E counts with type checks, Biome and the web build passing (reported on PR #87). CI for the release: main CI run 49092696005. Not covered: the final-revision post-deployment check |
 | New pages meet width and keyboard checks | Original R11 PASS on `1d405c6` ([staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294)). Follow-up and final-main verification are separate. |
-| Release register, STS results, limitations match the final release | NOT MET yet |
+| Release register, STS results, limitations match the final release | PARTIAL: the release register (`docs/releases.md`) records `f04fdde`, release PR #83 and deploy run 49092696089; the 3 December rows of this review were not all re-assessed |
 
 ## Blockers, plainly
 
 1. No independent UAT of Sprint 2/3.
 2. Monthly report is released to `main` as `f04fdde` and deployed. F-02 scope remains open (Issue #76).
-3. Final commit, tag and deployment do not exist yet.
+3. The final commit `f04fdde` is released and deployed (release PR #83, Deploy run 49092696089). Still outstanding as separate items: an immutable tag (none recorded), the final-revision post-deployment checks and the independent acceptance.
