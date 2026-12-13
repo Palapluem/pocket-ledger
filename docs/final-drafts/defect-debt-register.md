@@ -1,6 +1,6 @@
 # Defect and debt register
 
-Draft, 3 December 2026. Assessed code: `48ff93b`. **Severities are proposals for both students to confirm.** Scale: Critical / Major / Minor (definitions in the UAT record). "Re-test" separates author-run, CI and independent evidence. **No item has an independent re-test.** Sources: sprint plan D1 to D8, contract revisions, PR history, Lab 5/6/7 records and a readiness review on 3 December.
+Updated 13 December 2026: the release and status wording of rows G1, G4, G5 and G7 now refers to `main` `f04fdde` (deployed as revision `pocket-ledger-00009-8qz`); no other row was re-assessed and the 3 December assessment below otherwise stands. Draft, 3 December 2026. Assessed code: `48ff93b`. **Severities are proposals for both students to confirm.** Scale: Critical / Major / Minor (definitions in the UAT record). "Re-test" separates author-run, CI and independent evidence. **No item has an independent re-test.** Sources: sprint plan D1 to D8, contract revisions, PR history, Lab 5/6/7 records and a readiness review on 3 December.
 
 ## 1. Open defects
 

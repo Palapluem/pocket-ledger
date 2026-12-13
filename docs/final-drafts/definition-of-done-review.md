@@ -1,6 +1,6 @@
 # Product Definition of Done: review against evidence
 
-Draft, 3 December 2026. Assessed code `48ff93b` (deployed). Status words: **MET**, **PARTIAL**, **NOT MET**, **UNVERIFIED**. This is a draft reading; both students must confirm it. It must be repeated on the final release commit.
+Updated 13 December 2026: rows 1, 2, 7 and 11 and the notes now cite `main` `f04fdde` (deployed as revision `pocket-ledger-00009-8qz`); the other rows were not re-assessed and still reflect `48ff93b` on 3 December. The full repeat on the final release commit is not done. Draft, 3 December 2026. Assessed code `48ff93b` (deployed). Status words: **MET**, **PARTIAL**, **NOT MET**, **UNVERIFIED**. This is a draft reading; both students must confirm it. It must be repeated on the final release commit.
 
 ## Against the Final handout (Part D) and the Sprint 1 "Product Definition of Done"
 
