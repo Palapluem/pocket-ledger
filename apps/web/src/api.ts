@@ -87,6 +87,16 @@ export type CategoryTotal = {
 	lines: number;
 };
 
+export type MonthlyReport = {
+	month: string;
+	income: string;
+	expense: string;
+	net: string;
+	previous: { income: string; expense: string };
+	incomeByAccount: { accountId: string; name: string; amount: string }[];
+	expenseByAccount: { accountId: string; name: string; amount: string }[];
+};
+
 export type CategorySummary = {
 	from: string;
 	to: string;
@@ -218,6 +228,8 @@ export const api = {
 		request<CategorySummary>(
 			`/api/summary/categories${queryString({ from, to })}`,
 		),
+	monthlyReport: (month: string) =>
+		request<MonthlyReport>(`/api/reports/monthly${queryString({ month })}`),
 	getTransaction: (id: string) =>
 		request<Transaction>(`/api/transactions/${id}`),
 	summary: () => request<Summary>("/api/summary"),
