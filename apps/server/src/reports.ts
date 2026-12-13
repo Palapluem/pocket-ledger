@@ -107,22 +107,34 @@ export function matchesHistory(filter: HistoryFilter, t: HistoryCandidate) {
 	return true;
 }
 
-/** First and last calendar date of a YYYY-MM month, and the previous month's. */
+/**
+ * First and last calendar date of a YYYY-MM month, and the previous month's. Years are
+ * literal: `Date.UTC` would remap years 0 to 99 to 1900 to 1999, so the year is set
+ * explicitly. The earliest database date is 0001-01-01, so the month before 0001-01
+ * is an empty range (its `to` precedes its `from`) instead of an invalid year 0 date.
+ */
 function monthRange(month: string) {
 	const [y, m] = month.split("-").map(Number) as [number, number];
-	const day = (year: number, mon: number, d: number) =>
-		new Date(Date.UTC(year, mon - 1, d)).toISOString().slice(0, 10);
+	const day = (year: number, mon: number, d: number) => {
+		const date = new Date(0);
+		date.setUTCFullYear(year, mon - 1, d);
+		return date.toISOString().slice(0, 10);
+	};
 	const range = (year: number, mon: number) => ({
 		from: day(year, mon, 1),
 		to: day(year, mon + 1, 0),
 	});
-	return {
-		current: range(y, m),
-		previous: m === 1 ? range(y - 1, 12) : range(y, m - 1),
-	};
+	const previous =
+		y === 1 && m === 1
+			? { from: "0001-01-01", to: "0000-12-31" }
+			: m === 1
+				? range(y - 1, 12)
+				: range(y, m - 1);
+	return { current: range(y, m), previous };
 }
 
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** YYYY-MM from 0001-01; the database has no year 0. */
+const MONTH = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/;
 
 /** Category summary: per Income/Expense account allocation totals, owner-scoped. */
 export function reportRoutes(deps: {
