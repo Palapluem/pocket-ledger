@@ -103,10 +103,52 @@ describe("TEST-S3-R-02 / AC-S3-R-02 boundaries and validation", () => {
 		["repeated", "?month=2026-11&month=2026-10"],
 		["unknown key beside a valid month", "?month=2026-11&extra=1"],
 		["unknown key only", "?foo=bar"],
+		["year zero", "?month=0000-12"],
 	])("%s is 400 INVALID_RANGE", async (_name, query) => {
 		const { status, body } = await report(query);
 		expect(status).toBe(400);
 		expect(body).toMatchObject({ code: "INVALID_RANGE" });
+	});
+});
+
+describe("TEST-S3-R-02 / AC-S3-R-02 literal years below 100", () => {
+	test("a December-to-January report across years 0099 and 0100 keeps the literal year", async () => {
+		const a = f.accounts.userA;
+		// JavaScript remaps Date.UTC years 0 to 99 to 1900 to 1999; the report must not.
+		await f.setOpening(a.Bank, 0n, "0099-01-01");
+		await post({
+			form: "RECEIVE",
+			primaryAccountId: a.Bank,
+			date: "0099-12-15",
+			total: "5.00",
+			allocations: [{ accountId: a.Salary, amount: "5.00" }],
+		});
+		await post({
+			form: "RECEIVE",
+			primaryAccountId: a.Bank,
+			date: "0100-01-15",
+			total: "10.00",
+			allocations: [{ accountId: a.Salary, amount: "10.00" }],
+		});
+		const january = await report("?month=0100-01");
+		expect(january.status).toBe(200);
+		expect(january.body).toMatchObject({
+			month: "0100-01",
+			income: "10.00",
+			previous: { income: "5.00", expense: "0.00" },
+		});
+		const first = await report("?month=0001-01");
+		expect(first.status).toBe(200);
+		expect(first.body).toMatchObject({
+			month: "0001-01",
+			income: "0.00",
+			previous: { income: "0.00", expense: "0.00" },
+		});
+		const december = await report("?month=0099-12");
+		expect(december.body).toMatchObject({
+			month: "0099-12",
+			income: "5.00",
+		});
 	});
 });
 
