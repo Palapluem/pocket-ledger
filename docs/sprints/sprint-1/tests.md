@@ -271,6 +271,10 @@ Tested `main` at `48ff93b0782fb1d6a128f9cd15c092a42d1326c1` (release PR #73, dep
 
 The clones, the disposable containers and the locally generated credentials were removed after verification.
 
+### TEST-27 clean-checkout verification — Final Delivery candidate `main` release
+
+Tested `main` at `f04fdde8e3d91395ed046fad13595b105fb2ed03` (release PR #83, deployed as Cloud Run revision `pocket-ledger-00009-8qz`). **Reported by Wisit** in the Final Delivery handoff on review of PR #87 (13 December 2026); the date, time and tool versions are not recorded here and the author of this record did not re-run or re-observe it. It is **developer verification, not independent UAT**. Reported results: frozen install; fresh migration; idempotent seed (2 users and 5 accounts, then 0 and 0); `check-types`; Biome; web build; server tests **282 passed, 0 failed across 24 files**; Chromium E2E **32 passed**; and a localhost smoke check. Not covered by this record: the final-revision post-deployment checks (`scripts/live-check-s2.ts`) and a production check of the monthly report, which were not run, and the independent partner UAT (R8), which is pending.
+
 ### TEST-27 clean-checkout verification — staging only (historical)
 
 Tested the exact merged staging commit `53c20ff9a986af0c2e5a9a6c44f8bd89d85491d9` in a disposable clean worktree. Tool versions: Bun 1.4.4, PostgreSQL `18.4`, and the Playwright-pinned Chromium build. The app/test environment used synthetic credentials and a loopback-only disposable PostgreSQL database; no development, cloud or production data was used.
