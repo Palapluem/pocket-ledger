@@ -6,7 +6,7 @@ Draft, 3 December 2026. Assessed code: `48ff93b`. **Severities are proposals for
 
 | ID | Severity | Affected behaviour | Requirement | Status / fix version | Re-test | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| D1 | Minor | A payment using an account with no opening state answers `422 INVALID_DATE`; `RECEIVE` answers `RULE_VIOLATION`. The message is correct | FR-04; S2-F03-AC-04 | Open; the F-03 contract keeps this response for Sprint 1 compatibility; team outcome not recorded | Behaviour message seen in author-run replay, 3 Dec | Record the agreed outcome (Issue #76); any change needs a reviewed contract revision |
+| D1 | Minor (proposed) | A payment referencing a financial account with no opening state returns `422 INVALID_DATE`; a receipt returns `RULE_VIOLATION`. Both reject the write and explain the missing opening state. | FR-04; S2-F03-AC-04 | Existing F-03 contract behavior retained for compatibility | S2-F03-STS-05; no independent re-test recorded | Disclose as a known limitation. Keep any error-code change pending team decision in Issue #76. |
 | DEF-A1 | Minor (proposed) | A Loan taken / Loan given opening balance can be set once in the UI but not edited there afterwards (the API allows it); the starter Credit card cannot be edited in the UI | FR-04 | Open; found by reading `finance-pages.tsx` | none | Check against the F-03 contract: defect or accepted limitation |
 
 No accepted Lab 6 defect: Pockit's recorded decision for Sprint 1 (`37593da`) reports 0 accepted.
@@ -15,11 +15,11 @@ No accepted Lab 6 defect: Pockit's recorded decision for Sprint 1 (`37593da`) re
 
 | ID | Severity if left | Item | Status | Next action |
 | --- | --- | --- | --- | --- |
-| G1 | Major | Monthly report (AC-S3-R-01 to 04): not built | **INCOMPLETE**; still in the Sprint 3 contract; outcome not recorded | Record the agreed outcome (Issue #76). Contract unchanged without a recorded approval |
+| G1 | Major if absent from final release | Monthly report (AC-S3-R-01 to 04) | PR #79 merged into `sprint-2-staging` at `1d405c6` on 13 December 2026 (+07). [staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294) passed. Final main release and deployment pending. | Verify on the assessed release |
 | G2 | TBC | F-02 "remaining access-management details": unspecified | **INCOMPLETE**; outcome not recorded | Record the agreed outcome (Issue #76) |
 | G3 | Major | No independent UAT of Sprint 2/3 or D-08; no independent access case at all (UAT-04/05 withdrawn) | **NOT RUN** | Send the final UAT pack |
-| G4 | Minor | BR-13 (single submission, no auto-retry) untested on correction and duplicate forms | **NOT RUN** | Add browser test |
-| G5 | Minor | NFR-03: widths 390/768/1280 px and keyboard use not checked on Sprint 2/3 screens | **NOT RUN** | Extend `usability.spec.ts` |
+| G4 | Minor | BR-13 guard for correction and duplicate | PASS on `1d405c6` ([staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294)) | Repeat on final main |
+| G5 | Minor | NFR-03 widths and keyboard checks | Original R11 PASS on `1d405c6` ([staging CI 49004983294](https://github.com/Palapluem/pocket-ledger/actions/runs/49004983294)). The follow-up checks Tab focus on named actions and adds Receive money | Use follow-up CI evidence and repeat on final main |
 | G6 | Minor | No repository test for anonymous/Administrator on `GET /api/accounts/:id` and `PUT …/opening-balance` (author probe: 401/403) | Test gap | Add tests |
 | G7 | Minor | Persistence after restart not re-checked on the final release (Sprint 2 data survived redeploy 00007 → 00008, author-run `verify` 20/20) | **NOT RUN** on final | Run after final deploy |
 
